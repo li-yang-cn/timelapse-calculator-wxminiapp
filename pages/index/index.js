@@ -7,7 +7,7 @@ Page({
     data: {
         duration: '', // 拍摄时长（分钟）
         finalDuration: '', // 成片时长（秒）
-        frameRate: 25, // 帧速率（fps），默认为24
+        frameRate: 25, // 帧速率（fps），默认为25
         interval: '', // 拍摄间隔（秒）
         totalFrames: '', // 总张数
         frameRates: [24, 25, 30, 60], // 可选帧速率
@@ -74,6 +74,7 @@ Page({
             }
         ],
         moreScenesExpanded: false,
+        advancedExpanded: false,
         selectedPresetIndex: null,
         selectedPreset: null,
         history: [],
@@ -229,6 +230,10 @@ Page({
 
     toggleMoreScenes() {
         this.setData({ moreScenesExpanded: !this.data.moreScenesExpanded });
+    },
+
+    toggleAdvanced() {
+        this.setData({ advancedExpanded: !this.data.advancedExpanded });
     },
 
     applyPreset(e) {
@@ -441,6 +446,10 @@ Page({
         }
 
         for (let field in rules) {
+            if (this.data.isCalculated && this.data.calculatedFields[field]) {
+                values[field] = null;
+                continue;
+            }
             const rawValue = this.data[field];
             const hasValue = rawValue !== '' && rawValue !== null && rawValue !== undefined;
             if (!hasValue) {
@@ -563,13 +572,22 @@ Page({
             };
         }
 
+        const roundedInterval = Number(interval.toFixed(2));
+        if (!Number.isFinite(roundedInterval) || roundedInterval <= 0) {
+            return {
+                isValid: false,
+                code: 'invalid_value',
+                message: '拍摄间隔太短或超出范围，请调整参数'
+            };
+        }
+
         return {
             isValid: true,
             values: {
                 duration: Number(duration.toFixed(2)),
                 finalDuration: Number(finalDuration.toFixed(2)),
                 frameRate: values.frameRate,
-                interval: Number(interval.toFixed(2)),
+                interval: roundedInterval,
                 totalFrames: Math.round(totalFrames)
             }
         };
@@ -659,6 +677,7 @@ Page({
 
     reset() {
         this.setData({
+            advancedExpanded: false,
             duration: '',
             finalDuration: '',
             frameRate: 25,

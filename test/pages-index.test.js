@@ -460,6 +460,85 @@ test('D07 card selection clears when the user edits inputs, restores history or 
   assert.equal(page.data.selectedPresetIndex, null);
 });
 
+test('D08 homepage guides two manual inputs and recalculates from the same inputs', () => {
+  const template = fs.readFileSync(path.join(__dirname, '../pages/index/index.wxml'), 'utf8');
+  const [basic, advanced] = template.split('<block wx:if="{{advancedExpanded}}">');
+  assert.match(basic, /手动计算/);
+  assert.match(basic, /id="duration"[^>]*bindinput="inputChange"/);
+  assert.match(basic, /id="finalDuration"[^>]*bindinput="inputChange"/);
+  assert.match(basic, /bindtap="toggleAdvanced"/);
+  assert.doesNotMatch(basic, /id="(?:frameRate|interval|totalFrames)"/);
+  assert.match(advanced, /id="frameRate"[^>]*bindchange="pickerChange"/);
+  assert.match(advanced, /id="interval"[^>]*bindinput="inputChange"/);
+  assert.match(advanced, /id="totalFrames"[^>]*bindinput="inputChange"/);
+  assert.match(advanced, /bindtap="calculate"/);
+  assert.match(advanced, /wx:if="{{lastResult}}">每隔 {{interval}} 秒拍一张，共 {{totalFrames}} 张/);
+
+  const page = loadIndexPage();
+  page.onLoad();
+  assert.equal(page.data.advancedExpanded, false);
+  assert.equal(page.data.frameRate, 25);
+
+  page.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '1' } });
+  page.inputChange({ currentTarget: { id: 'finalDuration' }, detail: { value: '13' } });
+  page.calculate();
+  assert.equal(page.data.interval, '0.18');
+  assert.equal(page.data.totalFrames, 325);
+  assert.equal(page._storage.calculationHistory.length, 1);
+
+  page.calculate();
+  assert.equal(page._modalCalls.length, 0);
+  assert.equal(page.data.isCalculated, true);
+  assert.equal(page._storage.calculationHistory.length, 2);
+
+  page.inputChange({ currentTarget: { id: 'finalDuration' }, detail: { value: '600' } });
+  assert.equal(page.data.lastResult, null);
+  page.calculate();
+  assert.equal(page.data.lastResult, null);
+  assert.match(page._toastCalls.at(-1).title, /拍摄间隔太短/);
+  assert.equal(page._storage.calculationHistory.length, 2);
+});
+
+test('D08 advanced inputs survive collapsing and both current and legacy history can be restored', () => {
+  const page = loadIndexPage();
+  page._storage.calculationHistory = [
+    { duration: 30, finalDuration: 10, frameRate: 25, interval: 7.2, totalFrames: 250 }
+  ];
+  page.onLoad();
+  page.toggleAdvanced();
+  assert.equal(page.data.advancedExpanded, true);
+  page.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '10' } });
+  page.pickerChange({ detail: { value: '0' } });
+  page.inputChange({ currentTarget: { id: 'interval' }, detail: { value: '2.5' } });
+  page.toggleAdvanced();
+  assert.equal(page.data.advancedExpanded, false);
+  page.calculate();
+  assert.equal(page.data.frameRate, 24);
+  assert.equal(page.data.finalDuration, '10.00');
+  assert.equal(page.data.interval, '2.50');
+  assert.equal(page.data.totalFrames, 240);
+  assert.equal(page.data.calculatedFields.interval, false);
+
+  page.reset();
+  assert.equal(page.data.frameRate, 25);
+  assert.equal(page.data.lastResult, null);
+  page.toggleHistory();
+  assert.equal(page.data.historyExpanded, true);
+  page.loadHistory({ currentTarget: { dataset: { index: 0 } } });
+  assert.equal(page.data.frameRateIndex, 0);
+  assert.equal(page.data.totalFrames, 240);
+  page.toggleAdvanced();
+  page.inputChange({ currentTarget: { id: 'interval' }, detail: { value: '2' } });
+  page.calculate();
+  assert.equal(page.data.finalDuration, '12.50');
+  assert.equal(page.data.totalFrames, 300);
+
+  page.loadHistory({ currentTarget: { dataset: { index: 2 } } });
+  assert.equal(page.data.duration, '30.00');
+  assert.equal(page.data.interval, '7.20');
+  assert.equal(page.data.totalFrames, 250);
+});
+
 test('calculate offers a resolution and applies it when accepted', () => {
   const page = loadIndexPage();
   const events = [];

@@ -1,5 +1,44 @@
 .functions {
-    margin: 30px;
+    width: calc(100% - 32px);
+    margin: 20px 0 16px;
+    padding: 12px;
+    box-sizing: border-box;
+    border: 1px solid #454545;
+    border-radius: 8px;
+}
+
+.manual-title {
+    color: #ffffff;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.manual-tip {
+    margin-top: 6px;
+    color: #bdbdbd;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.advanced-toggle {
+    width: 100%;
+    margin: 0;
+    color: #dddddd;
+    background-color: #2d2d2d;
+    font-size: 14px;
+}
+
+.shooting-result {
+    width: calc(100% - 32px);
+    margin: 12px 0 0;
+    padding: 12px;
+    box-sizing: border-box;
+    border-radius: 6px;
+    background-color: #273a36;
+    color: #a5e5d6;
+    font-size: 16px;
+    text-align: center;
+    overflow-wrap: anywhere;
 }
 
 section {
@@ -155,7 +194,7 @@ button {
 .row {
     display: flex;
     align-items: center;
-    margin: 15px;
+    margin: 10px 0;
 }
 
 .buttons {
@@ -210,17 +249,9 @@ button {
     /* 单位左对齐 */
 }
 
-.tips {
-    margin-top: 16px;
-    padding: 0 20px;
-    text-align: center;
-    font-size: 12px;
-    color: #aaaaaa;
-}
-
 .risk-panel {
-    width: calc(100% - 60px);
-    margin: 0 30px 18px;
+    width: calc(100% - 32px);
+    margin: 12px 0 0;
     padding: 12px;
     box-sizing: border-box;
     border-radius: 6px;

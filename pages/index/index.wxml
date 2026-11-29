@@ -25,57 +25,67 @@
             </button>
         </block>
     </view>
-    <view class="tips">
-        <text>也可手动输入 2–3 个已知参数，留空的项目会自动计算</text>
-    </view>
     <view class="functions">
+        <view class="manual-title">手动计算</view>
+        <view class="manual-tip">{{advancedExpanded ? '填写 2–3 个已知参数，留空的项目由计算器补齐。' : '填入拍摄分钟数和成片秒数，算出拍摄间隔和张数。'}}</view>
         <view class="row {{calculatedFields.duration ? 'calculated-row' : ''}}">
             <view class="icon">⏰</view>
             <view class="label">拍摄时长</view>
             <view class="field-tag {{calculatedFields.duration ? '' : 'field-tag-hidden'}}">自动</view>
-            <input class="input" id="duration" type="number" placeholder="留空自动算" value="{{duration}}" bindinput="inputChange" />
+            <input class="input" id="duration" type="digit" placeholder="{{advancedExpanded ? '留空自动算' : '如 10'}}" value="{{duration}}" bindinput="inputChange" />
             <view class="unit">分</view>
         </view>
         <view class="row {{calculatedFields.finalDuration ? 'calculated-row' : ''}}">
             <view class="icon">🎬</view>
             <view class="label">成片时长</view>
             <view class="field-tag {{calculatedFields.finalDuration ? '' : 'field-tag-hidden'}}">自动</view>
-            <input class="input" id="finalDuration" type="number" placeholder="留空自动算" value="{{finalDuration}}" bindinput="inputChange" />
+            <input class="input" id="finalDuration" type="digit" placeholder="{{advancedExpanded ? '留空自动算' : '如 10'}}" value="{{finalDuration}}" bindinput="inputChange" />
             <view class="unit">秒</view>
         </view>
-        <view class="row">
-            <view class="icon">🎞️</view>
-            <view class="label">帧速率</view>
-            <picker mode="selector" id="frameRate" bindchange="pickerChange" value="{{frameRateIndex}}" range="{{frameRates}}">
-                <view class="picker">{{frameRate}}</view>
-            </picker>
-            <view class="unit">fps</view>
+        <button class="advanced-toggle" bindtap="toggleAdvanced">
+            {{advancedExpanded ? '收起高级参数' : '展开高级参数'}}
+        </button>
+        <view wx:if="{{!advancedExpanded}}" class="manual-tip">
+            <text>{{frameRate}} fps</text>
+            <text wx:if="{{!calculatedFields.interval ? interval : false}}"> · 输入间隔 {{interval}} 秒</text>
+            <text wx:if="{{!calculatedFields.totalFrames ? totalFrames : false}}"> · 输入张数 {{totalFrames}} 张</text>
         </view>
-        <view class="row {{calculatedFields.interval ? 'calculated-row' : ''}}">
-            <view class="icon">🕙</view>
-            <view class="label">拍摄间隔</view>
-            <view class="field-tag {{calculatedFields.interval ? '' : 'field-tag-hidden'}}">自动</view>
-            <input class="input" id="interval" type="number" placeholder="留空自动算" value="{{interval}}" bindinput="inputChange" />
-            <view class="unit">秒</view>
-        </view>
-        <view class="row {{calculatedFields.totalFrames ? 'calculated-row' : ''}}">
-            <view class="icon">📃</view>
-            <view class="label">总张数</view>
-            <view class="field-tag {{calculatedFields.totalFrames ? '' : 'field-tag-hidden'}}">自动</view>
-            <input class="input" id="totalFrames" type="number" placeholder="留空自动算" value="{{totalFrames}}" bindinput="inputChange" />
-            <view class="unit">张</view>
-        </view>
-    </view>
-    <view class="risk-panel" wx:if="{{riskWarnings.length}}">
-        <view class="risk-title">拍摄提醒</view>
-        <block wx:for="{{riskWarnings}}" wx:key="index">
-            <view class="risk-item">{{item}}</view>
+        <block wx:if="{{advancedExpanded}}">
+            <view class="row">
+                <view class="icon">🎞️</view>
+                <view class="label">帧速率</view>
+                <picker mode="selector" id="frameRate" bindchange="pickerChange" value="{{frameRateIndex}}" range="{{frameRates}}">
+                    <view class="picker">{{frameRate}}</view>
+                </picker>
+                <view class="unit">fps</view>
+            </view>
+            <view class="row {{calculatedFields.interval ? 'calculated-row' : ''}}">
+                <view class="icon">🕙</view>
+                <view class="label">拍摄间隔</view>
+                <view class="field-tag {{calculatedFields.interval ? '' : 'field-tag-hidden'}}">自动</view>
+                <input class="input" id="interval" type="digit" placeholder="留空自动算" value="{{interval}}" bindinput="inputChange" />
+                <view class="unit">秒</view>
+            </view>
+            <view class="row {{calculatedFields.totalFrames ? 'calculated-row' : ''}}">
+                <view class="icon">📃</view>
+                <view class="label">总张数</view>
+                <view class="field-tag {{calculatedFields.totalFrames ? '' : 'field-tag-hidden'}}">自动</view>
+                <input class="input" id="totalFrames" type="number" placeholder="留空自动算" value="{{totalFrames}}" bindinput="inputChange" />
+                <view class="unit">张</view>
+            </view>
         </block>
     </view>
     <view class="buttons">
         <button class="calc-button" bindtap="calculate">{{isCalculated ? '重新计算' : '计算'}}</button>
         <button class="copy-button" bindtap="copyResult" wx:if="{{lastResult}}">复制结果</button>
         <button class="reset-button" bindtap="reset" wx:if="{{showResetButton}}">重置</button>
+    </view>
+    <view class="shooting-result" wx:if="{{lastResult}}">每隔 {{interval}} 秒拍一张，共 {{totalFrames}} 张</view>
+    <view class="risk-panel" wx:if="{{riskWarnings.length}}">
+        <view class="risk-title">拍摄提醒</view>
+        <block wx:for="{{riskWarnings}}" wx:key="index">
+            <view class="risk-item">{{item}}</view>
+        </block>
     </view>
     <view class="buttons share-actions" wx:if="{{lastResult}}">
         <button class="share-image-button" loading="{{shareImageGenerating}}" disabled="{{shareImageGenerating}}" bindtap="openShareImageActions">
