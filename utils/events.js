@@ -34,7 +34,8 @@ const failure = {
     reason: oneOf(
         'validation_failed', 'invalid_frame_rate', 'invalid_value', 'invalid_total_frames',
         'insufficient_parameters', 'insufficient_total_frames', 'missing_capture_parameter',
-        'total_frames_final_duration_conflict', 'total_frames_capture_conflict', 'final_duration_capture_conflict'
+        'total_frames_final_duration_conflict', 'total_frames_capture_conflict', 'final_duration_capture_conflict',
+        'invalid_interval_result', 'zero_frame_result', 'result_out_of_range'
     )
 };
 const conflict = { ...failure, basisFields: enumList(CALCULATION_FIELDS) };
@@ -54,6 +55,12 @@ const SCHEMAS = new Map(Object.entries({
         calculatedFields: enumList(CALCULATION_FIELDS),
         riskWarningCount: integerIn(0, RISK_TYPES.length),
         riskWarningTypes: enumList(RISK_TYPES)
+    },
+    input_validation_failed: {
+        ...calculation,
+        reason: oneOf('invalid_frame_rate', 'invalid_value', 'invalid_total_frames',
+            'insufficient_parameters', 'missing_capture_parameter'),
+        field: oneOf(...CALCULATION_FIELDS, 'frameRate')
     },
     calculate_failed: failure,
     calculate_conflict_prompt: conflict,

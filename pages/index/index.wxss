@@ -20,6 +20,13 @@
     line-height: 1.5;
 }
 
+.input-hint {
+    margin-top: 10px;
+    color: #f4d49b;
+    font-size: 14px;
+    line-height: 1.5;
+}
+
 .advanced-toggle {
     width: 100%;
     margin: 0;

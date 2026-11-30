@@ -162,6 +162,50 @@ test('new hot entry rotates the session of an existing calculator and deduplicat
   assert.equal(entries().at(-1).payload.path, null);
 });
 
+test('D09 calculator serializes input validation and solver failures as distinct events', (t) => {
+  const { app, events, messages, loadPage } = launchApp(t, { envVersion: 'develop' });
+  app.onLaunch({ path: INDEX, scene: 1001 });
+  const page = loadPage(INDEX);
+  const input = (id, value) => page.inputChange({ currentTarget: { id }, detail: { value } });
+
+  input('duration', '0');
+  input('finalDuration', 'not-a-number');
+  page.calculate();
+  assert.deepEqual(events.at(-1).payload, {
+    source: 'manual', providedFields: ['duration', 'finalDuration'], reason: 'invalid_value', field: 'duration'
+  });
+  input('duration', '1');
+  page.calculate();
+  assert.deepEqual(events.at(-1).payload, {
+    source: 'manual', providedFields: ['duration', 'finalDuration'], reason: 'invalid_value', field: 'finalDuration'
+  });
+
+  for (const [value, reason] of [
+    ['600', 'invalid_interval_result'],
+    ['0.01', 'zero_frame_result'],
+    ['1e308', 'result_out_of_range']
+  ]) {
+    input('finalDuration', value);
+    page.calculate();
+    assert.equal(page.data.inputHint, '');
+    assert.equal(page.data.lastResult, null);
+    assert.equal(page.data.history.length, 0);
+    assert.deepEqual(events.at(-1).payload, {
+      source: 'manual', providedFields: ['duration', 'finalDuration'], reason
+    });
+  }
+
+  input('finalDuration', '10');
+  page.calculate();
+  assert.equal(page.data.lastResult.interval, 0.24);
+  assert.equal(page.data.history.length, 1);
+  assert.deepEqual(events.slice(1).map(({ event }) => event), [
+    'input_validation_failed', 'input_validation_failed',
+    'calculate_failed', 'calculate_failed', 'calculate_failed', 'calculate_success'
+  ]);
+  assert.doesNotMatch(messages.join('\n'), /not-a-number|1e308/);
+});
+
 test('registered pages and calculator actions emit unique versioned events within the UTF-8 budget', async (t) => {
   const { app, events, messages, loadPage } = launchApp(t, { envVersion: 'trial' });
   const { MAX_EVENT_BYTES } = require('../utils/events');
@@ -181,7 +225,7 @@ test('registered pages and calculator actions emit unique versioned events withi
 
   assert.deepEqual(events.map(({ event }) => event), [
     'entry_open', 'page_view', 'page_view', 'page_view', 'page_view',
-    'calculate_failed', 'calculate_success', 'share_image_failed'
+    'input_validation_failed', 'calculate_success', 'share_image_failed'
   ]);
   assert.equal(new Set(events.map(({ eventId }) => eventId)).size, events.length);
   for (const event of events) {

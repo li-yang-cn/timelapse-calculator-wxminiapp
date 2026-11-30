@@ -314,6 +314,7 @@ test('getParsedInputs validates frame rate before calculation', () => {
   assert.deepEqual(page.getParsedInputs(), {
     isValid: false,
     code: 'invalid_frame_rate',
+    field: 'frameRate',
     message: '请选择有效帧速率'
   });
 });
@@ -326,6 +327,7 @@ test('getParsedInputs rejects non-positive numeric fields', () => {
   assert.deepEqual(page.getParsedInputs(), {
     isValid: false,
     code: 'invalid_value',
+    field: 'duration',
     message: '拍摄时长必须大于0'
   });
 });
@@ -338,6 +340,7 @@ test('getParsedInputs rejects decimal total frames', () => {
   assert.deepEqual(page.getParsedInputs(), {
     isValid: false,
     code: 'invalid_total_frames',
+    field: 'totalFrames',
     message: '总张数必须是整数'
   });
 });
@@ -652,15 +655,109 @@ test('generated share image offers share save and preview actions', async () => 
   assert.equal(page._shareImageCalls[0].path, '/tmp/share-poster.png');
 });
 
-test('calculate shows a reset affordance when validation fails after partial input', () => {
+test('D09 calculator shows the missing fields for each partial combination', () => {
+  const template = fs.readFileSync(path.join(__dirname, '../pages/index/index.wxml'), 'utf8');
+  assert.match(template, /wx:if="{{inputHint}}"[^>]*>{{inputHint}}/);
+  assert.match(template, /bindtap="calculate"/);
   const page = loadIndexPage();
-  page.data.duration = '10';
+  const events = [];
+  page.track = (event, payload) => events.push({ event, payload });
+  const input = (id, value) => page.inputChange({ currentTarget: { id }, detail: { value } });
 
+  for (const [fields, hint] of [
+    [{}, /拍摄时长和成片时长/],
+    [{ duration: '  ' }, /拍摄时长和成片时长/],
+    [{ duration: '10' }, /成片时长或拍摄间隔或总张数/],
+    [{ finalDuration: '10' }, /拍摄时长或拍摄间隔/],
+    [{ interval: '2.4' }, /拍摄时长或成片时长或总张数/],
+    [{ totalFrames: '250' }, /拍摄时长或拍摄间隔/],
+    [{ finalDuration: '10', totalFrames: '250' }, /拍摄时长或拍摄间隔/],
+    [{ finalDuration: '10', totalFrames: '200' }, /拍摄时长或拍摄间隔/]
+  ]) {
+    page.reset();
+    page.toggleAdvanced();
+    for (const [field, value] of Object.entries(fields)) input(field, value);
+    assert.match(page.data.inputHint, hint);
+    page.calculate();
+    assert.match(page.data.inputHint, hint);
+
+    const providedFields = Object.keys(fields).filter((field) => fields[field].trim());
+    assert.equal(page.data.showResetButton, providedFields.length > 0);
+    assert.deepEqual(events.pop(), {
+      event: 'input_validation_failed',
+      payload: {
+        source: 'manual',
+        reason: providedFields.length === 2 ? 'missing_capture_parameter' : 'insufficient_parameters',
+        providedFields,
+        field: undefined
+      }
+    });
+    assert.equal(page.data.lastResult, null);
+  }
+  assert.equal(page._modalCalls.length, 0);
+  assert.equal(page.data.history.length, 0);
+});
+
+test('D09 every independent pair calculates from the homepage', () => {
+  const page = loadIndexPage();
+  const values = { duration: '10', finalDuration: '10', interval: '2.4', totalFrames: '250' };
+  for (const pair of [
+    ['duration', 'finalDuration'], ['duration', 'interval'], ['duration', 'totalFrames'],
+    ['finalDuration', 'interval'], ['interval', 'totalFrames']
+  ]) {
+    page.reset();
+    if (pair.includes('interval') || pair.includes('totalFrames')) page.toggleAdvanced();
+    for (const id of pair) {
+      page.inputChange({ currentTarget: { id }, detail: { value: values[id] } });
+    }
+    assert.equal(page.data.inputHint, '');
+    page.calculate();
+    assert.equal(page.data.lastResult.duration, 10);
+    assert.equal(page.data.lastResult.finalDuration, 10);
+    assert.equal(page.data.lastResult.interval, 2.4);
+    assert.equal(page.data.lastResult.totalFrames, 250);
+    assert.equal(page.data.inputHint, '');
+  }
+  assert.equal(page.data.history.length, 5);
+});
+
+test('D09 invalid input identifies the field and can be corrected in place', () => {
+  const page = loadIndexPage();
+  const input = (id, value) => page.inputChange({ currentTarget: { id }, detail: { value } });
+  input('duration', '10');
+  input('finalDuration', '10');
+  for (const [value, hint] of [
+    ['0', /拍摄时长必须大于0/],
+    ['-1', /拍摄时长必须大于0/],
+    ['10x', /请输入有效的拍摄时长数值/]
+  ]) {
+    input('duration', value);
+    page.calculate();
+    assert.match(page.data.inputHint, hint);
+    assert.equal(page.data.duration, value);
+    assert.equal(page.data.lastResult, null);
+  }
+  input('duration', '10');
+  page.toggleAdvanced();
+  input('totalFrames', '0.5');
+  page.toggleAdvanced();
   page.calculate();
+  assert.match(page.data.inputHint, /总张数必须是整数/);
+  assert.equal(page.data.advancedExpanded, true);
+  assert.equal(page.data.history.length, 0);
 
-  assert.equal(page.data.showResetButton, true);
-  assert.deepEqual(page._toastCalls.at(-1), {
-    title: '至少输入两个参数',
-    icon: 'none'
-  });
+  input('totalFrames', '');
+  assert.equal(page.data.inputHint, '');
+  page.calculate();
+  assert.equal(page.data.lastResult.interval, 2.4);
+  assert.equal(page.data.lastResult.totalFrames, 250);
+  assert.equal(page.data.history.length, 1);
+
+  input('duration', '');
+  assert.match(page.data.inputHint, /拍摄时长或拍摄间隔/);
+  assert.equal(page.data.lastResult, null);
+  page.reset();
+  assert.match(page.data.inputHint, /拍摄时长和成片时长/);
+  page.loadHistory({ currentTarget: { dataset: { index: 0 } } });
+  assert.equal(page.data.inputHint, '');
 });

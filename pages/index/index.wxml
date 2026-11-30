@@ -27,7 +27,7 @@
     </view>
     <view class="functions">
         <view class="manual-title">手动计算</view>
-        <view class="manual-tip">{{advancedExpanded ? '填写 2–3 个已知参数，留空的项目由计算器补齐。' : '填入拍摄分钟数和成片秒数，算出拍摄间隔和张数。'}}</view>
+        <view wx:if="{{advancedExpanded}}" class="manual-tip">拍摄时长和拍摄间隔可一起填写，也可任选一项，搭配成片时长或总张数。</view>
         <view class="row {{calculatedFields.duration ? 'calculated-row' : ''}}">
             <view class="icon">⏰</view>
             <view class="label">拍摄时长</view>
@@ -74,6 +74,7 @@
                 <view class="unit">张</view>
             </view>
         </block>
+        <view wx:if="{{inputHint}}" class="input-hint">{{inputHint}}</view>
     </view>
     <view class="buttons">
         <button class="calc-button" bindtap="calculate">{{isCalculated ? '重新计算' : '计算'}}</button>

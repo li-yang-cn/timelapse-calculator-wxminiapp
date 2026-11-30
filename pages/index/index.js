@@ -2,6 +2,20 @@ var log = require('../../utils/logs/logs')
 const { trackPage } = require('../../utils/events');
 
 const FRAME_CONSISTENCY_TOLERANCE = 1;
+const INPUT_RULES = {
+    duration: { label: '拍摄时长' },
+    finalDuration: { label: '成片时长' },
+    interval: { label: '拍摄间隔' },
+    totalFrames: { label: '总张数', integer: true }
+};
+const INPUT_BASES = [
+    ['duration', 'finalDuration'],
+    ['duration', 'interval'],
+    ['duration', 'totalFrames'],
+    ['finalDuration', 'interval'],
+    ['interval', 'totalFrames']
+];
+const EMPTY_INPUT_HINT = '先填写拍摄时长和成片时长，即可算出拍摄间隔和张数。';
 
 Page({
     data: {
@@ -75,6 +89,7 @@ Page({
         ],
         moreScenesExpanded: false,
         advancedExpanded: false,
+        inputHint: EMPTY_INPUT_HINT,
         selectedPresetIndex: null,
         selectedPreset: null,
         history: [],
@@ -103,12 +118,40 @@ Page({
         trackPage(this, 'index', event, payload);
     },
 
-    getCurrentProvidedFields() {
-        const fields = ['duration', 'finalDuration', 'interval', 'totalFrames'];
-        return fields.filter((field) => {
-            const value = this.data[field];
-            return value !== '' && value !== null && value !== undefined;
+    getCurrentProvidedFields(data = this.data) {
+        return Object.keys(INPUT_RULES).filter((field) => {
+            if (data.isCalculated && data.calculatedFields[field]) {
+                return false;
+            }
+            const value = data[field];
+            return value != null && String(value).trim() !== '';
         });
+    },
+
+    getMissingInput(providedFields) {
+        if (providedFields.length === 0) {
+            return { code: 'insufficient_parameters', message: EMPTY_INPUT_HINT };
+        }
+
+        const missingByBasis = INPUT_BASES.map((basis) =>
+            basis.filter((field) => !providedFields.includes(field))
+        );
+        if (missingByBasis.some((missing) => missing.length === 0)) {
+            return null;
+        }
+
+        const options = new Set(missingByBasis.filter((missing) => missing.length === 1)
+            .map(([field]) => INPUT_RULES[field].label));
+        return {
+            code: providedFields.length === 1 ? 'insufficient_parameters' : 'missing_capture_parameter',
+            message: `再填写${[...options].join('或')}即可计算。`
+        };
+    },
+
+    updateInputs(patch) {
+        const providedFields = this.getCurrentProvidedFields({ ...this.data, ...patch });
+        const missing = this.getMissingInput(providedFields);
+        this.setData({ ...patch, inputHint: missing ? missing.message : '' });
     },
 
     showResetForFailedCalculation() {
@@ -130,11 +173,12 @@ Page({
             icon: 'none'
         });
         if (settings.source === 'manual') {
+            this.setData({ inputHint: '' });
             this.showResetForFailedCalculation();
         }
         this.track('calculate_failed', Object.assign({
             source: settings.source,
-            reason: failure.code || 'validation_failed',
+            reason: failure.code,
             providedFields: settings.providedFields || []
         }, settings.context || {}));
     },
@@ -173,6 +217,7 @@ Page({
             selectedPresetIndex: null,
             selectedPreset: null,
             lastResult: null,
+            inputHint: '',
             riskWarnings: [],
             calculatedFields: {
                 duration: false,
@@ -213,7 +258,7 @@ Page({
     inputChange(e) {
         const id = e.currentTarget.id;
         const patch = this.getEditPatch(id);
-        this.setData(Object.assign(patch, {
+        this.updateInputs(Object.assign(patch, {
             [id]: e.detail.value,
             [`userInputs.${id}`]: true
         }));
@@ -221,7 +266,7 @@ Page({
 
     pickerChange(e) {
         const patch = this.getEditPatch('frameRate');
-        this.setData(Object.assign(patch, {
+        this.updateInputs(Object.assign(patch, {
             frameRate: this.data.frameRates[e.detail.value],
             frameRateIndex: e.detail.value,
             'userInputs.frameRate': true
@@ -288,6 +333,7 @@ Page({
             selectedPresetIndex: index,
             selectedPreset: preset,
             lastResult: resultRecord,
+            inputHint: '',
             riskWarnings,
             calculatedFields,
             isCalculated: true,
@@ -312,11 +358,20 @@ Page({
     },
 
     calculate() {
-        const parsed = this.getParsedInputs();
+        const providedFields = this.getCurrentProvidedFields();
+        const parsed = this.getParsedInputs(providedFields);
         if (!parsed.isValid) {
-            this.reportCalculationFailure(parsed, {
+            this.setData({
+                inputHint: parsed.message,
+                showResetButton: this.data.showResetButton || providedFields.length > 0,
+                advancedExpanded: this.data.advancedExpanded ||
+                    ['interval', 'totalFrames', 'frameRate'].includes(parsed.field)
+            });
+            this.track('input_validation_failed', {
                 source: 'manual',
-                providedFields: this.getCurrentProvidedFields()
+                reason: parsed.code,
+                providedFields,
+                field: parsed.field
             });
             return;
         }
@@ -350,6 +405,7 @@ Page({
             interval: interval.toFixed(2),
             totalFrames: Math.round(totalFrames),
             lastResult: resultRecord,
+            inputHint: '',
             riskWarnings,
             calculatedFields,
             isCalculated: true, // 已生成可复制的计算结果
@@ -416,76 +472,53 @@ Page({
         return fieldMap;
     },
 
-    getParsedInputs() {
-        const rules = {
-            duration: {
-                label: '拍摄时长'
-            },
-            finalDuration: {
-                label: '成片时长'
-            },
-            interval: {
-                label: '拍摄间隔'
-            },
-            totalFrames: {
-                label: '总张数',
-                integer: true
-            }
-        };
+    getParsedInputs(providedFields = this.getCurrentProvidedFields()) {
         const values = {
-            frameRate: Number(this.data.frameRate)
+            frameRate: Number(this.data.frameRate),
+            duration: null,
+            finalDuration: null,
+            interval: null,
+            totalFrames: null,
+            providedFields
         };
-        const providedFields = [];
 
         if (!Number.isFinite(values.frameRate) || values.frameRate <= 0) {
             return {
                 isValid: false,
                 code: 'invalid_frame_rate',
+                field: 'frameRate',
                 message: '请选择有效帧速率'
             };
         }
 
-        for (let field in rules) {
-            if (this.data.isCalculated && this.data.calculatedFields[field]) {
-                values[field] = null;
-                continue;
-            }
-            const rawValue = this.data[field];
-            const hasValue = rawValue !== '' && rawValue !== null && rawValue !== undefined;
-            if (!hasValue) {
-                values[field] = null;
-                continue;
-            }
-
-            const value = Number(rawValue);
+        for (const field of providedFields) {
+            const { label, integer } = INPUT_RULES[field];
+            const value = Number(this.data[field]);
             if (!Number.isFinite(value) || value <= 0) {
                 return {
                     isValid: false,
                     code: 'invalid_value',
-                    message: `${rules[field].label}必须大于0`
+                    field,
+                    message: Number.isFinite(value) ? `${label}必须大于0` : `请输入有效的${label}数值`
                 };
             }
-            if (rules[field].integer && !Number.isInteger(value)) {
+            if (integer && !Number.isSafeInteger(value)) {
                 return {
                     isValid: false,
                     code: 'invalid_total_frames',
-                    message: `${rules[field].label}必须是整数`
+                    field,
+                    message: Number.isInteger(value) ? '总张数超出范围，请调整' : '总张数必须是整数'
                 };
             }
 
             values[field] = value;
-            providedFields.push(field);
         }
 
-        if (providedFields.length < 2) {
-            return {
-                isValid: false,
-                code: 'insufficient_parameters',
-                message: '至少输入两个参数'
-            };
+        const missing = this.getMissingInput(providedFields);
+        if (missing) {
+            return { isValid: false, ...missing };
         }
 
-        values.providedFields = providedFields;
         return {
             isValid: true,
             values
@@ -497,6 +530,14 @@ Page({
             Math.round(values.finalDuration * values.frameRate) : null;
         const captureTotalFrames = values.duration !== null && values.interval !== null ?
             Math.round((values.duration * 60) / values.interval) : null;
+        const outOfRange = {
+            isValid: false,
+            code: 'result_out_of_range',
+            message: '计算结果超出范围，请调整参数'
+        };
+        if ([fpsTotalFrames, captureTotalFrames].some((frames) => frames !== null && !Number.isSafeInteger(frames))) {
+            return outOfRange;
+        }
         let totalFrames = values.totalFrames;
         const framesMatch = (left, right) => {
             return Math.abs(left - right) <= FRAME_CONSISTENCY_TOLERANCE;
@@ -543,6 +584,15 @@ Page({
 
         if (totalFrames === null) {
             totalFrames = fpsTotalFrames !== null ? fpsTotalFrames : captureTotalFrames;
+            if (totalFrames === 0) {
+                return {
+                    isValid: false,
+                    code: 'zero_frame_result',
+                    message: fpsTotalFrames !== null ?
+                        '计算所得张数为 0，请增加成片时长' :
+                        '计算所得张数为 0，请增加拍摄时长或缩短拍摄间隔'
+                };
+            }
         }
         if (totalFrames === null || totalFrames <= 0) {
             return {
@@ -576,9 +626,13 @@ Page({
         if (!Number.isFinite(roundedInterval) || roundedInterval <= 0) {
             return {
                 isValid: false,
-                code: 'invalid_value',
+                code: 'invalid_interval_result',
                 message: '拍摄间隔太短或超出范围，请调整参数'
             };
+        }
+
+        if (!Number.isFinite(duration) || !Number.isFinite(finalDuration)) {
+            return outOfRange;
         }
 
         return {
@@ -678,6 +732,7 @@ Page({
     reset() {
         this.setData({
             advancedExpanded: false,
+            inputHint: EMPTY_INPUT_HINT,
             duration: '',
             finalDuration: '',
             frameRate: 25,
@@ -757,6 +812,7 @@ Page({
             selectedPresetIndex: null,
             selectedPreset: null,
             lastResult: item,
+            inputHint: '',
             riskWarnings: this.getRiskWarnings(item),
             calculatedFields: item.calculatedFields || this.getDefaultHistoryCalculatedFields(),
             isCalculated: true,
