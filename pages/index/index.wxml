@@ -78,10 +78,16 @@
     </view>
     <view class="buttons">
         <button class="calc-button" bindtap="calculate">{{isCalculated ? '重新计算' : '计算'}}</button>
-        <button class="copy-button" bindtap="copyResult" wx:if="{{lastResult}}">复制结果</button>
         <button class="reset-button" bindtap="reset" wx:if="{{showResetButton}}">重置</button>
     </view>
-    <view class="shooting-result" wx:if="{{lastResult}}">每隔 {{interval}} 秒拍一张，共 {{totalFrames}} 张</view>
+    <view class="shooting-result" wx:if="{{lastResult}}">
+        <view class="result-summary">每隔 <text>{{interval}} 秒</text>拍一张，共 <text>{{totalFrames}} 张</text></view>
+        <view wx:if="{{lastResult.interval % 1 !== 0}}" class="result-note">若设备不支持该小数间隔，可在高级参数中填写设备支持的间隔后重算。</view>
+        <view class="result-actions">
+            <button class="use-plan-button" bindtap="usePlan">使用方案</button>
+            <button class="copy-button" bindtap="copyResult">复制结果</button>
+        </view>
+    </view>
     <view class="risk-panel" wx:if="{{riskWarnings.length}}">
         <view class="risk-title">拍摄提醒</view>
         <block wx:for="{{riskWarnings}}" wx:key="index">

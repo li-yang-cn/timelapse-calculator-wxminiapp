@@ -475,7 +475,7 @@ test('D08 homepage guides two manual inputs and recalculates from the same input
   assert.match(advanced, /id="interval"[^>]*bindinput="inputChange"/);
   assert.match(advanced, /id="totalFrames"[^>]*bindinput="inputChange"/);
   assert.match(advanced, /bindtap="calculate"/);
-  assert.match(advanced, /wx:if="{{lastResult}}">每隔 {{interval}} 秒拍一张，共 {{totalFrames}} 张/);
+  assert.match(advanced, /每隔 <text>{{interval}} 秒<\/text>拍一张，共 <text>{{totalFrames}} 张<\/text>/);
 
   const page = loadIndexPage();
   page.onLoad();
@@ -574,9 +574,20 @@ test('calculate offers a resolution and applies it when accepted', () => {
   assert.deepEqual(events.map((item) => item.event), [
     'calculate_conflict_prompt',
     'calculate_conflict_resolution',
-    'calculate_success'
+    'calculate_success',
+    'plan_effective_use'
   ]);
   assert.equal(events[1].payload.action, 'accept');
+});
+
+test('D10 result card offers plan actions beside the interval and frame count', () => {
+  const template = fs.readFileSync(path.join(__dirname, '../pages/index/index.wxml'), 'utf8');
+  const card = template.slice(template.indexOf('class="shooting-result"'), template.indexOf('class="risk-panel"'));
+  assert.match(card, /wx:if="{{lastResult}}"/);
+  assert.match(card, /每隔 <text>{{interval}} 秒<\/text>拍一张，共 <text>{{totalFrames}} 张<\/text>/);
+  assert.match(card, /wx:if="{{lastResult.interval % 1 !== 0}}"[^>]*>若设备不支持该小数间隔/);
+  assert.match(card, /bindtap="usePlan">使用方案/);
+  assert.match(card, /bindtap="copyResult">复制结果/);
 });
 
 test('calculate preserves conflicting input when resolution is rejected', () => {

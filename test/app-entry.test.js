@@ -38,7 +38,8 @@ function launchApp(t, { envVersion, onLog, storage = new Map() } = {}) {
         if (onLog) onLog();
         messages.push(args[0]);
         events.push(event);
-      }
+      },
+      error() {}
     }),
     getStorageSync: (key) => storage.get(key),
     setStorageSync: (key, value) => storage.set(key, value),
@@ -201,7 +202,7 @@ test('D09 calculator serializes input validation and solver failures as distinct
   assert.equal(page.data.history.length, 1);
   assert.deepEqual(events.slice(1).map(({ event }) => event), [
     'input_validation_failed', 'input_validation_failed',
-    'calculate_failed', 'calculate_failed', 'calculate_failed', 'calculate_success'
+    'calculate_failed', 'calculate_failed', 'calculate_failed', 'calculate_success', 'plan_effective_use'
   ]);
   assert.doesNotMatch(messages.join('\n'), /not-a-number|1e308/);
 });
@@ -242,6 +243,7 @@ test('registered pages and calculator actions emit unique versioned events withi
   });
   assert.deepEqual(events[6].payload, {
     source: 'preset', sceneKey: 'sunset', presetIndex: 1,
+    planId: index.data.lastResult.planId,
     providedFields: ['duration', 'finalDuration'], calculatedFields: ['interval', 'totalFrames'],
     riskWarningCount: 0, riskWarningTypes: []
   });
@@ -263,6 +265,119 @@ test('registered pages and calculator actions emit unique versioned events withi
   });
   assert.ok(messages.every((message) => Buffer.byteLength(message, 'utf8') <= MAX_EVENT_BYTES));
   assert.doesNotMatch(messages.join('\n'), /模拟|mock-injected-entry-id/);
+});
+
+test('D10 preset display, explicit use and manual calculation join by plan ID', (t) => {
+  const { app, events, messages, loadPage } = launchApp(t, { envVersion: 'develop' });
+  const { MAX_EVENT_BYTES } = require('../utils/events');
+  app.onLaunch({ path: INDEX, scene: 1001 });
+  const page = loadPage(INDEX);
+  page.onShow();
+  page.usePlan();
+  assert.equal(events.at(-1).event, 'page_view');
+
+  page.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  assert.equal(page.data.advancedExpanded, false);
+  assert.equal(page.data.interval, '14.40');
+  assert.equal(page.data.totalFrames, 375);
+  assert.deepEqual(events.slice(2).map(({ event }) => event), ['calculate_success']);
+  const preset = events.at(-1);
+  assert.equal(preset.payload.source, 'preset');
+  assert.match(preset.payload.planId, /^plan_/);
+  assert.equal(preset.payload.planId, page.data.lastResult.planId);
+
+  page.usePlan();
+  const use = events.at(-1);
+  assert.equal(use.event, 'plan_effective_use');
+  assert.deepEqual(use.payload, { planId: preset.payload.planId, sceneKey: 'sunset', action: 'use_plan' });
+  for (const field of ['entryId', 'sessionId', 'pageInstanceId']) assert.equal(use[field], preset[field]);
+
+  page.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '1' } });
+  page.inputChange({ currentTarget: { id: 'finalDuration' }, detail: { value: '13' } });
+  assert.equal(page.data.lastResult, null);
+  page.usePlan();
+  assert.equal(events.at(-1), use);
+  page.calculate();
+  assert.equal(page.data.interval, '0.18');
+  assert.equal(page.data.totalFrames, 325);
+  const [manual, manualUse] = events.slice(-2);
+  assert.equal(manual.event, 'calculate_success');
+  assert.equal(manual.payload.source, 'manual');
+  assert.equal(manual.payload.planId, page.data.lastResult.planId);
+  assert.notEqual(manual.payload.planId, preset.payload.planId);
+  assert.equal(manualUse.event, 'plan_effective_use');
+  assert.deepEqual(manualUse.payload, { planId: manual.payload.planId, action: 'calculate' });
+  assert.ok(messages.every((message) => Buffer.byteLength(message, 'utf8') <= MAX_EVENT_BYTES));
+
+  page.track('plan_effective_use', { planId: 'unstructured value', action: 'use_plan' });
+  page.track('plan_effective_use', { planId: manual.payload.planId, action: 'invalid' });
+  assert.equal(events.at(-1), manualUse);
+});
+
+test('D10 clipboard success keeps the copied plan and history restores its ID', (t) => {
+  const legacy = { duration: 10, finalDuration: 10, frameRate: 25, interval: 2.4, totalFrames: 250 };
+  const storage = new Map([['calculationHistory', [legacy]]]);
+  const { app, events, loadPage } = launchApp(t, { storage });
+  app.onLaunch({ path: INDEX });
+  let pendingCopy;
+  wx.setClipboardData = (options) => { pendingCopy = options; };
+  const historyTap = (index) => ({ currentTarget: { dataset: { index } } });
+  const page = loadPage(INDEX);
+  const legacyId = page.data.history[0].planId;
+  assert.match(legacyId, /^plan_/);
+  page.applyPreset(historyTap(1));
+  const presetId = page.data.lastResult.planId;
+  page.copyResult();
+  pendingCopy.fail();
+  assert.equal(events.at(-1).event, 'calculate_success');
+
+  page.copyResult();
+  assert.match(pendingCopy.data, /拍摄间隔 14.4 秒，总张数 375 张/);
+  page.applyPreset(historyTap(0));
+  assert.notEqual(page.data.lastResult.planId, presetId);
+  pendingCopy.success();
+  assert.deepEqual(events.slice(-2).map(({ event, payload }) => [event, payload]), [
+    ['copy_result', { source: 'current', planId: presetId, sceneKey: 'sunset', hasRiskWarnings: false }],
+    ['plan_effective_use', { planId: presetId, sceneKey: 'sunset', action: 'copy_result' }]
+  ]);
+
+  const reopened = loadPage(INDEX);
+  reopened.toggleHistory();
+  reopened.loadHistory(historyTap(1));
+  assert.equal(reopened.data.lastResult.planId, presetId);
+  assert.equal(reopened.data.interval, '14.40');
+  assert.equal(events.at(-1).event, 'history_load');
+  assert.equal(events.at(-1).payload.planId, presetId);
+  reopened.usePlan();
+  assert.deepEqual(events.at(-1).payload, { planId: presetId, sceneKey: 'sunset', action: 'use_plan' });
+  assert.equal(reopened.data.history[2].planId, legacyId);
+  reopened.copyResult(historyTap(2));
+  pendingCopy.success();
+  assert.deepEqual(events.slice(-2).map(({ event, payload }) => [event, payload]), [
+    ['copy_result', { source: 'history', planId: legacyId, hasRiskWarnings: false }],
+    ['plan_effective_use', { planId: legacyId, action: 'copy_result' }]
+  ]);
+});
+
+test('D10 history read recovery keeps existing records and the IDs issued during the failure', (t) => {
+  const legacy = { duration: 10, finalDuration: 10, frameRate: 25, interval: 2.4, totalFrames: 250 };
+  const storage = new Map([['calculationHistory', [legacy]]]);
+  const { app, events, loadPage } = launchApp(t, { storage });
+  app.onLaunch({ path: INDEX });
+  const getStorage = wx.getStorageSync;
+  wx.getStorageSync = () => { throw new Error('storage unavailable'); };
+  const page = loadPage(INDEX);
+  page.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  page.usePlan();
+  const firstId = events.at(-1).payload.planId;
+  assert.deepEqual(storage.get('calculationHistory'), [legacy]);
+
+  wx.getStorageSync = getStorage;
+  page.applyPreset({ currentTarget: { dataset: { index: 0 } } });
+  const [, first, restored] = storage.get('calculationHistory');
+  assert.equal(first.planId, firstId);
+  assert.match(restored.planId, /^plan_/);
+  assert.deepEqual(restored, { ...legacy, planId: restored.planId });
 });
 
 test('the monitor reads legacy and versioned event lines through the same prefix and fields', (t) => {

@@ -1,5 +1,6 @@
 var log = require('../../utils/logs/logs')
 const { trackPage } = require('../../utils/events');
+const { createRuntimeId, isRuntimeId } = require('../../utils/entry');
 
 const FRAME_CONSISTENCY_TOLERANCE = 1;
 const INPUT_RULES = {
@@ -244,17 +245,6 @@ Page({
         });
     },
 
-    getCalculationPayload(options) {
-        const result = options.result;
-        return {
-            source: options.source,
-            providedFields: options.providedFields,
-            calculatedFields: this.getCalculatedFieldNames(options.calculatedFields),
-            riskWarningCount: options.riskWarnings.length,
-            riskWarningTypes: this.getRiskWarningTypes(result)
-        };
-    },
-
     inputChange(e) {
         const id = e.currentTarget.id;
         const patch = this.getEditPatch(id);
@@ -309,47 +299,7 @@ Page({
             return;
         }
 
-        const {
-            duration,
-            finalDuration,
-            frameRate,
-            interval,
-            totalFrames
-        } = result.values;
-        const calculatedFields = this.getCalculatedFields(providedFields);
-        const resultRecord = Object.assign({}, result.values, {
-            calculatedFields
-        });
-        const riskWarnings = this.getRiskWarnings(result.values);
-        this.storeCalculationResult(resultRecord);
-
-        this.setData({
-            duration: duration.toFixed(2),
-            finalDuration: finalDuration.toFixed(2),
-            frameRate: Math.round(frameRate),
-            frameRateIndex: this.getFrameRateIndex(preset.frameRate),
-            interval: interval.toFixed(2),
-            totalFrames: Math.round(totalFrames),
-            selectedPresetIndex: index,
-            selectedPreset: preset,
-            lastResult: resultRecord,
-            inputHint: '',
-            riskWarnings,
-            calculatedFields,
-            isCalculated: true,
-            showResetButton: true
-        });
-        this.resetUserInputs();
-        const calculationPayload = this.getCalculationPayload({
-            source: 'preset',
-            result: result.values,
-            providedFields,
-            calculatedFields,
-            riskWarnings
-        });
-        calculationPayload.sceneKey = preset.sceneKey;
-        calculationPayload.presetIndex = index;
-        this.track('calculate_success', calculationPayload);
+        this.showCalculationResult(result.values, providedFields, index);
 
         wx.showToast({
             title: `已生成${preset.name}`,
@@ -385,40 +335,50 @@ Page({
             return;
         }
 
-        const {
-            duration,
-            finalDuration,
-            frameRate,
-            interval,
-            totalFrames
-        } = result.values;
-        const calculatedFields = this.getCalculatedFields(parsed.values.providedFields);
-        const resultRecord = Object.assign({}, result.values, {
-            calculatedFields
-        });
-        const riskWarnings = this.getRiskWarnings(result.values);
+        const resultRecord = this.showCalculationResult(result.values, parsed.values.providedFields);
+        this.trackPlanUse(resultRecord, 'calculate');
+    },
+
+    showCalculationResult(values, providedFields, presetIndex = null) {
+        const { duration, finalDuration, frameRate, interval, totalFrames } = values;
+        const preset = this.data.presets[presetIndex];
+        const sceneKey = preset ? preset.sceneKey : this.data.lastResult?.sceneKey;
+        const calculatedFields = this.getCalculatedFields(providedFields);
+        const resultRecord = {
+            ...values,
+            calculatedFields,
+            planId: createRuntimeId('plan'),
+            ...(sceneKey ? { sceneKey } : {})
+        };
+        const riskWarnings = this.getRiskWarnings(values);
         this.storeCalculationResult(resultRecord);
         this.setData({
             duration: duration.toFixed(2),
             finalDuration: finalDuration.toFixed(2),
             frameRate: Math.round(frameRate),
+            frameRateIndex: this.getFrameRateIndex(frameRate),
             interval: interval.toFixed(2),
-            totalFrames: Math.round(totalFrames),
+            totalFrames,
+            ...(preset ? { selectedPresetIndex: presetIndex, selectedPreset: preset } : {}),
             lastResult: resultRecord,
             inputHint: '',
             riskWarnings,
             calculatedFields,
-            isCalculated: true, // 已生成可复制的计算结果
-            showResetButton: true // 显示重置按钮
+            isCalculated: true,
+            showResetButton: true
         });
         this.resetUserInputs();
-        this.track('calculate_success', this.getCalculationPayload({
-            source: 'manual',
-            result: result.values,
-            providedFields: parsed.values.providedFields,
-            calculatedFields,
-            riskWarnings
-        }));
+        this.track('calculate_success', {
+            source: preset ? 'preset' : 'manual',
+            planId: resultRecord.planId,
+            sceneKey,
+            presetIndex,
+            providedFields,
+            calculatedFields: this.getCalculatedFieldNames(calculatedFields),
+            riskWarningCount: riskWarnings.length,
+            riskWarningTypes: this.getRiskWarningTypes(values)
+        });
+        return resultRecord;
     },
 
     getEditPatch(editedField) {
@@ -681,40 +641,36 @@ Page({
     },
 
     storeCalculationResult(result) {
-        // 获取现有的历史记录
-        let history = [];
-        try {
-            history = wx.getStorageSync('calculationHistory') || []
-        } catch (e) {
-            log.error(e)
-        };
-        history = this.normalizeHistory(history);
-        history.unshift(result);
-        // 只保留最近10条
-        if (history.length > 10) {
-            history = history.slice(0, 10);
-        }
-        // 将更新后的历史记录存储回本地
-        try {
-            wx.setStorageSync('calculationHistory', history)
-        } catch (e) {
-            log.error(e)
-        };
-        // 更新页面的数据
+        // 首次读取失败时先保留本次结果，读到旧记录后再合并写入。
+        const storedHistory = this.historyRead ? [] : this.readCalculationHistory();
+        const history = [result, ...this.data.history, ...(storedHistory || [])].slice(0, 10);
+        if (this.historyRead) this.writeCalculationHistory(history);
         this.setData({
             history,
             historyIsEmpty: history.length === 0
         });
     },
 
-    normalizeHistory(history) {
-        if (!Array.isArray(history)) {
-            return [];
+    readCalculationHistory() {
+        try {
+            const stored = wx.getStorageSync('calculationHistory');
+            this.historyRead = true;
+            if (!Array.isArray(stored)) return [];
+            return stored.filter((item) => item && typeof item === 'object').map((item) =>
+                isRuntimeId(item.planId, 'plan') ? item : { ...item, planId: createRuntimeId('plan') }
+            );
+        } catch (e) {
+            log.error(e);
+            return null;
         }
+    },
 
-        return history.filter((item) => {
-            return item && typeof item === 'object';
-        });
+    writeCalculationHistory(history) {
+        try {
+            wx.setStorageSync('calculationHistory', history);
+        } catch (e) {
+            log.error(e);
+        }
     },
 
     resetUserInputs() {
@@ -819,7 +775,7 @@ Page({
             showResetButton: true
         });
         this.resetUserInputs();
-        this.track('history_load', { index });
+        this.track('history_load', { index, planId: item.planId, sceneKey: item.sceneKey });
         wx.showToast({
             title: '已回填历史记录',
             icon: 'none'
@@ -852,6 +808,18 @@ Page({
         };
     },
 
+    trackPlanUse(result, action) {
+        const { planId, sceneKey } = result;
+        this.track('plan_effective_use', { planId, sceneKey, action });
+    },
+
+    usePlan() {
+        const result = this.data.lastResult;
+        if (!result) return;
+        this.trackPlanUse(result, 'use_plan');
+        wx.showToast({ title: '已使用方案', icon: 'success' });
+    },
+
     copyResult(e) {
         const index = e && e.currentTarget && e.currentTarget.dataset ? e.currentTarget.dataset.index : undefined;
         const history = Array.isArray(this.data.history) ? this.data.history : [];
@@ -869,13 +837,17 @@ Page({
             success: () => {
                 this.track('copy_result', {
                     source: index !== undefined ? 'history' : 'current',
+                    planId: result.planId,
+                    sceneKey: result.sceneKey,
                     hasRiskWarnings: this.getRiskWarningTypes(result).length > 0
                 });
+                this.trackPlanUse(result, 'copy_result');
                 wx.showToast({
                     title: '已复制结果',
                     icon: 'success'
                 });
-            }
+            },
+            fail: () => wx.showToast({ title: '复制失败，请重试', icon: 'none' })
         });
     },
 
@@ -1196,15 +1168,8 @@ Page({
     },
 
     onLoad() {
-        let history = [];
-        // 获取现有的历史记录
-        try {
-            history = wx.getStorageSync('calculationHistory') || [];
-            history = this.normalizeHistory(history);
-            wx.setStorageSync('calculationHistory', history);
-        } catch (e) {
-            log.error(e)
-        }
+        const history = this.readCalculationHistory() || [];
+        if (this.historyRead) this.writeCalculationHistory(history);
         this.setData({
             frameRate: this.data.frameRates[1], // 默认设置为25fps
             history,

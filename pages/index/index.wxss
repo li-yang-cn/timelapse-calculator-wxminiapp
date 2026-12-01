@@ -44,8 +44,30 @@
     background-color: #273a36;
     color: #a5e5d6;
     font-size: 16px;
-    text-align: center;
     overflow-wrap: anywhere;
+}
+
+.result-summary {
+    line-height: 1.5;
+}
+
+.result-summary text {
+    font-weight: 700;
+    font-size: 20px;
+}
+
+.result-note {
+    margin-top: 4px;
+    color: #d1e2de;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.result-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
 }
 
 section {
@@ -340,6 +362,7 @@ button {
 .calc-button,
 .reset-button,
 .copy-button,
+.use-plan-button,
 .clear-button {
     flex: 0 0 90px;
     height: 40px;
@@ -349,6 +372,15 @@ button {
     line-height: 40px;
     box-sizing: border-box;
     white-space: nowrap;
+}
+
+.result-actions button {
+    margin: 0;
+}
+
+.use-plan-button {
+    background-color: #a5e5d6;
+    color: #183a31;
 }
 
 .history-actions {

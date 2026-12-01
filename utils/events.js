@@ -1,6 +1,6 @@
 const log = require('./logs/logs');
 const { APP_VERSION } = require('./util');
-const { createRuntimeId, PAGE_PATHS } = require('./entry');
+const { createRuntimeId, isRuntimeId, PAGE_PATHS } = require('./entry');
 const { normalizeSource } = require('./attribution');
 
 const EVENT_VERSION = 1;
@@ -20,12 +20,15 @@ const integerIn = (min, max) => (value) =>
     Number.isInteger(value) && value >= min && value <= max ? value : undefined;
 const boolean = (value) => typeof value === 'boolean' ? value : undefined;
 const platformScene = integerIn(1000, 9999);
-const runtimeId = (value, prefix) => typeof value === 'string' && value.length <= 48 &&
-    value.startsWith(prefix + '_') && /^[a-z]+_[a-z0-9]+_[a-z0-9]+_[a-z0-9]+$/.test(value);
+const sceneKey = oneOf(...SCENE_KEYS);
+const plan = {
+    planId: (value) => isRuntimeId(value, 'plan') ? value : undefined,
+    sceneKey
+};
 
 const calculation = {
     source: oneOf('manual', 'preset'),
-    sceneKey: oneOf(...SCENE_KEYS),
+    sceneKey,
     presetIndex: integerIn(0, SCENE_KEYS.length - 1),
     providedFields: enumList(CALCULATION_FIELDS)
 };
@@ -52,6 +55,7 @@ const SCHEMAS = new Map(Object.entries({
     page_view: {},
     calculate_success: {
         ...calculation,
+        planId: plan.planId,
         calculatedFields: enumList(CALCULATION_FIELDS),
         riskWarningCount: integerIn(0, RISK_TYPES.length),
         riskWarningTypes: enumList(RISK_TYPES)
@@ -68,8 +72,9 @@ const SCHEMAS = new Map(Object.entries({
     history_clear: historyCount,
     history_expand: historyCount,
     history_collapse: historyCount,
-    history_load: { index: integerIn(0, Number.MAX_SAFE_INTEGER) },
-    copy_result: { source: oneOf('history', 'current'), ...riskFlag },
+    history_load: { index: integerIn(0, Number.MAX_SAFE_INTEGER), ...plan },
+    copy_result: { source: oneOf('history', 'current'), ...riskFlag, ...plan },
+    plan_effective_use: { ...plan, action: oneOf('calculate', 'use_plan', 'copy_result') },
     share_image_generated: riskFlag,
     share_image_failed: { stage: oneOf('generate') },
     share_image_action: { action: oneOf('share', 'save', 'preview'), result: oneOf('success', 'failed') }
@@ -90,14 +95,15 @@ function trackEvent(event, page, context, payload = {}, pageInstanceId) {
     const isEntry = event === 'entry_open';
     if (!schema || (isEntry ? page !== 'app' : !PAGES.includes(page)) || !context || !context.entry) return;
     const { sessionId, entry: { entryId } } = context;
-    if (!runtimeId(sessionId, 's') || !runtimeId(entryId, 'e')) return;
-    if (!isEntry && !runtimeId(pageInstanceId, 'p')) return;
+    if (!isRuntimeId(sessionId, 's') || !isRuntimeId(entryId, 'e')) return;
+    if (!isEntry && !isRuntimeId(pageInstanceId, 'p')) return;
 
     const safePayload = {};
     for (const [field, validate] of Object.entries(schema)) {
         const value = validate(payload[field]);
         if (value !== undefined) safePayload[field] = value;
     }
+    if (event === 'plan_effective_use' && (!safePayload.planId || !safePayload.action)) return;
     // 保留旧版入口事件的 payload.entryId，便于旧报表继续读取。
     if (isEntry) safePayload.entryId = entryId;
     const message = EVENT_PREFIX + JSON.stringify({

@@ -16,6 +16,11 @@ function createRuntimeId(prefix) {
     return `${prefix}_${Date.now().toString(36)}_${random}_${idSequence.toString(36)}`;
 }
 
+function isRuntimeId(value, prefix) {
+    return typeof value === 'string' && value.length <= 48 &&
+        value.startsWith(prefix + '_') && /^[a-z]+_[a-z0-9]+_[a-z0-9]+_[a-z0-9]+$/.test(value);
+}
+
 function normalizeEntry(options = {}) {
     const { path, scene, query } = options || {};
     const route = typeof path === 'string' ? path.trim().replace(/^\//, '') : '';
@@ -42,4 +47,4 @@ function externalEntryKey(entry) {
     return hasParams || hasExternalScene ? JSON.stringify(entry) : null;
 }
 
-module.exports = { createRuntimeId, normalizeEntry, externalEntryKey, PAGE_PATHS };
+module.exports = { createRuntimeId, isRuntimeId, normalizeEntry, externalEntryKey, PAGE_PATHS };
