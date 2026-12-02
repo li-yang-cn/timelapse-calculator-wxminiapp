@@ -80,6 +80,15 @@
         <button class="calc-button" bindtap="calculate">{{isCalculated ? '重新计算' : '计算'}}</button>
         <button class="reset-button" bindtap="reset" wx:if="{{showResetButton}}">重置</button>
     </view>
+    <view class="conflict-panel" wx:if="{{conflict}}">
+        <view class="risk-title">参数冲突 · {{conflict.message}}</view>
+        <view class="risk-item">{{conflict.choices.length ? '选择要保留的参数，按所选依据重算。' : '当前组合无法重算，请返回修改参数。'}}</view>
+        <view wx:for="{{conflict.choices}}" wx:key="label" class="conflict-choice">
+            <view wx:for="{{item.changes}}" wx:for-item="change" wx:key="*this" class="risk-item">{{change}}</view>
+            <button bindtap="chooseConflictBasis" data-index="{{index}}">按{{item.label}}重算</button>
+        </view>
+        <button bindtap="cancelConflict">取消，保留输入</button>
+    </view>
     <view class="shooting-result" wx:if="{{lastResult}}">
         <view class="result-summary">每隔 <text>{{interval}} 秒</text>拍一张，共 <text>{{totalFrames}} 张</text></view>
         <view wx:if="{{lastResult.interval % 1 !== 0}}" class="result-note">若设备不支持该小数间隔，可在高级参数中填写设备支持的间隔后重算。</view>
@@ -93,6 +102,8 @@
         <block wx:for="{{riskWarnings}}" wx:key="index">
             <view class="risk-item">{{item}}</view>
         </block>
+        <button wx:if="{{!riskAcknowledged}}" bindtap="acknowledgeRisks">已了解拍摄提醒</button>
+        <view wx:else class="risk-item">已确认提醒</view>
     </view>
     <view class="buttons share-actions" wx:if="{{lastResult}}">
         <button class="share-image-button" loading="{{shareImageGenerating}}" disabled="{{shareImageGenerating}}" bindtap="openShareImageActions">

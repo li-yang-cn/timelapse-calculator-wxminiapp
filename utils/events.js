@@ -41,7 +41,7 @@ const failure = {
         'invalid_interval_result', 'zero_frame_result', 'result_out_of_range'
     )
 };
-const conflict = { ...failure, basisFields: enumList(CALCULATION_FIELDS) };
+const conflict = { ...failure, planId: plan.planId, basisFields: enumList(CALCULATION_FIELDS) };
 const historyCount = { historyCount: integerIn(0, Number.MAX_SAFE_INTEGER) };
 const riskFlag = { hasRiskWarnings: boolean };
 const SCHEMAS = new Map(Object.entries({
@@ -69,6 +69,8 @@ const SCHEMAS = new Map(Object.entries({
     calculate_failed: failure,
     calculate_conflict_prompt: conflict,
     calculate_conflict_resolution: { ...conflict, action: oneOf('accept', 'reject') },
+    risk_warning_display: { ...plan, riskWarningTypes: enumList(RISK_TYPES) },
+    risk_warning_handle: { ...plan, riskWarningTypes: enumList(RISK_TYPES), action: oneOf('acknowledge') },
     history_clear: historyCount,
     history_expand: historyCount,
     history_collapse: historyCount,

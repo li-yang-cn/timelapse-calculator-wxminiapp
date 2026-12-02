@@ -16,6 +16,7 @@ const INPUT_BASES = [
     ['finalDuration', 'interval'],
     ['interval', 'totalFrames']
 ];
+const FIELD_UNITS = { duration: '分', finalDuration: '秒', interval: '秒', totalFrames: '张' };
 const EMPTY_INPUT_HINT = '先填写拍摄时长和成片时长，即可算出拍摄间隔和张数。';
 
 Page({
@@ -88,6 +89,8 @@ Page({
                 note: '适合长周期固定机位拍摄'
             }
         ],
+        conflict: null,
+        riskAcknowledged: false,
         moreScenesExpanded: false,
         advancedExpanded: false,
         inputHint: EMPTY_INPUT_HINT,
@@ -150,9 +153,10 @@ Page({
     },
 
     updateInputs(patch) {
+        this.stopRiskObserver();
         const providedFields = this.getCurrentProvidedFields({ ...this.data, ...patch });
         const missing = this.getMissingInput(providedFields);
-        this.setData({ ...patch, inputHint: missing ? missing.message : '' });
+        this.setData({ conflict: null, ...patch, inputHint: missing ? missing.message : '' });
     },
 
     showResetForFailedCalculation() {
@@ -165,7 +169,7 @@ Page({
 
     reportCalculationFailure(failure, options) {
         const settings = options || {};
-        if (failure.resolution) {
+        if (failure.hasConflict) {
             this.offerConflictResolution(failure, settings);
             return;
         }
@@ -185,58 +189,42 @@ Page({
     },
 
     offerConflictResolution(failure, settings) {
-        const resolution = failure.resolution;
-        const eventPayload = Object.assign({
-            source: settings.source,
-            reason: failure.code,
-            providedFields: settings.providedFields || [],
-            basisFields: resolution.basisFields
-        }, settings.context || {});
-        this.track('calculate_conflict_prompt', eventPayload);
-        wx.showModal({
-            title: '参数冲突',
-            content: `${failure.message}\n\n建议：${resolution.description}`,
-            confirmText: '接受',
-            cancelText: '拒绝',
-            success: (res) => {
-                const action = res.confirm ? 'accept' : 'reject';
-                this.track('calculate_conflict_resolution', Object.assign({}, eventPayload, {
-                    action
-                }));
-                if (res.confirm) {
-                    this.applyConflictResolution(resolution);
-                } else {
-                    this.showResetForFailedCalculation();
-                }
-            }
-        });
+        const { providedFields, source } = settings;
+        const choices = [];
+        for (const basisFields of INPUT_BASES) {
+            if (!basisFields.every((field) => providedFields.includes(field))) continue;
+            const inputs = this.getParsedInputs(basisFields);
+            const result = this.resolveCalculation(inputs.values);
+            if (!result.isValid) continue;
+            const changes = Object.keys(INPUT_RULES).filter((field) => !basisFields.includes(field)).map((field) => {
+                const unit = FIELD_UNITS[field];
+                const before = providedFields.includes(field) ? this.data[field] + unit : '未填';
+                return `${INPUT_RULES[field].label}：${before} → ${result.values[field]}${unit}`;
+            });
+            choices.push({ basisFields, label: basisFields.map((field) => INPUT_RULES[field].label).join('和'), changes });
+        }
+        const payload = { source, reason: failure.code, providedFields, planId: createRuntimeId('plan') };
+        this.setData({ conflict: { message: failure.message, choices, payload }, showResetButton: true });
+        this.track('calculate_conflict_prompt', payload);
     },
 
-    applyConflictResolution(resolution) {
-        const fields = ['duration', 'finalDuration', 'interval', 'totalFrames'];
-        const patch = {
-            selectedPresetIndex: null,
-            selectedPreset: null,
-            lastResult: null,
-            inputHint: '',
-            riskWarnings: [],
-            calculatedFields: {
-                duration: false,
-                finalDuration: false,
-                interval: false,
-                totalFrames: false
-            },
-            isCalculated: false,
-            showResetButton: true
-        };
-        fields.forEach((field) => {
-            if (resolution.basisFields.indexOf(field) === -1) {
-                patch[field] = '';
-            }
-        });
-        this.setData(patch, () => {
-            this.calculate();
-        });
+    cancelConflict() {
+        const conflict = this.data.conflict;
+        if (!conflict) return;
+        this.track('calculate_conflict_resolution', { ...conflict.payload, action: 'reject' });
+        this.setData({ conflict: null });
+    },
+
+    chooseConflictBasis(e) {
+        const conflict = this.data.conflict;
+        const choice = conflict && conflict.choices[e.currentTarget.dataset.index];
+        if (!choice) return;
+        const { basisFields } = choice;
+        const parsed = this.getParsedInputs(basisFields);
+        const result = this.resolveCalculation(parsed.values);
+        this.track('calculate_conflict_resolution', { ...conflict.payload, basisFields, action: 'accept' });
+        const record = this.showCalculationResult(result.values, basisFields, null, conflict.payload.planId);
+        this.trackPlanUse(record, 'calculate');
     },
 
     getCalculatedFieldNames(calculatedFields) {
@@ -339,7 +327,7 @@ Page({
         this.trackPlanUse(resultRecord, 'calculate');
     },
 
-    showCalculationResult(values, providedFields, presetIndex = null) {
+    showCalculationResult(values, providedFields, presetIndex = null, planId = createRuntimeId('plan')) {
         const { duration, finalDuration, frameRate, interval, totalFrames } = values;
         const preset = this.data.presets[presetIndex];
         const sceneKey = preset ? preset.sceneKey : this.data.lastResult?.sceneKey;
@@ -347,10 +335,11 @@ Page({
         const resultRecord = {
             ...values,
             calculatedFields,
-            planId: createRuntimeId('plan'),
+            planId,
             ...(sceneKey ? { sceneKey } : {})
         };
         const riskWarnings = this.getRiskWarnings(values);
+        this.visibleRiskResult = null;
         this.storeCalculationResult(resultRecord);
         this.setData({
             duration: duration.toFixed(2),
@@ -360,13 +349,15 @@ Page({
             interval: interval.toFixed(2),
             totalFrames,
             ...(preset ? { selectedPresetIndex: presetIndex, selectedPreset: preset } : {}),
+            conflict: null,
+            riskAcknowledged: false,
             lastResult: resultRecord,
             inputHint: '',
             riskWarnings,
             calculatedFields,
             isCalculated: true,
             showResetButton: true
-        });
+        }, () => this.observeRiskPanel());
         this.resetUserInputs();
         this.track('calculate_success', {
             source: preset ? 'preset' : 'manual',
@@ -504,18 +495,11 @@ Page({
         };
 
         if (totalFrames !== null && fpsTotalFrames !== null && !framesMatch(totalFrames, fpsTotalFrames)) {
-            const resolution = values.duration !== null ? {
-                basisFields: ['duration', 'finalDuration'],
-                description: '以拍摄时长和成片时长为准，自动调整间隔和总张数'
-            } : values.interval !== null ? {
-                basisFields: ['finalDuration', 'interval'],
-                description: '以成片时长和拍摄间隔为准，自动调整拍摄时长和总张数'
-            } : null;
             return {
                 isValid: false,
                 code: 'total_frames_final_duration_conflict',
                 message: `按成片时长应为${fpsTotalFrames}张`,
-                resolution
+                hasConflict: values.duration !== null || values.interval !== null
             };
         }
         if (totalFrames !== null && captureTotalFrames !== null && !framesMatch(totalFrames, captureTotalFrames)) {
@@ -523,10 +507,7 @@ Page({
                 isValid: false,
                 code: 'total_frames_capture_conflict',
                 message: `按拍摄参数应为${captureTotalFrames}张`,
-                resolution: {
-                    basisFields: ['duration', 'interval'],
-                    description: '以拍摄时长和拍摄间隔为准，自动调整成片时长和总张数'
-                }
+                hasConflict: true
             };
         }
         if (fpsTotalFrames !== null && captureTotalFrames !== null && !framesMatch(fpsTotalFrames, captureTotalFrames)) {
@@ -535,10 +516,7 @@ Page({
                 isValid: false,
                 code: 'final_duration_capture_conflict',
                 message: `按拍摄参数成片约${expectedFinalDuration}秒`,
-                resolution: {
-                    basisFields: ['duration', 'interval'],
-                    description: '以拍摄时长和拍摄间隔为准，自动调整成片时长和总张数'
-                }
+                hasConflict: true
             };
         }
 
@@ -640,6 +618,40 @@ Page({
         });
     },
 
+    stopRiskObserver() {
+        if (this.riskObserver) this.riskObserver.disconnect();
+        this.riskObserver = null;
+    },
+
+    observeRiskPanel() {
+        this.stopRiskObserver();
+        const result = this.data.lastResult;
+        if (this.pageHidden || !result || !this.data.riskWarnings.length || this.data.riskAcknowledged ||
+            this.visibleRiskResult === result || typeof this.createIntersectionObserver !== 'function') return;
+        const observer = this.createIntersectionObserver();
+        this.riskObserver = observer;
+        observer.relativeToViewport().observe('.risk-panel', (entry) => {
+            if (observer === this.riskObserver && entry.intersectionRatio > 0 && this.data.lastResult === result) {
+                this.recordRiskDisplay(result);
+            }
+        });
+    },
+
+    recordRiskDisplay(result) {
+        this.stopRiskObserver();
+        if (this.visibleRiskResult === result) return;
+        this.visibleRiskResult = result;
+        this.track('risk_warning_display', { planId: result.planId, riskWarningTypes: this.getRiskWarningTypes(result) });
+    },
+
+    acknowledgeRisks() {
+        const result = this.data.lastResult;
+        if (!result || !this.data.riskWarnings.length || this.data.riskAcknowledged) return;
+        this.recordRiskDisplay(result);
+        this.setData({ riskAcknowledged: true });
+        this.track('risk_warning_handle', { planId: result.planId, riskWarningTypes: this.getRiskWarningTypes(result), action: 'acknowledge' });
+    },
+
     storeCalculationResult(result) {
         // 首次读取失败时先保留本次结果，读到旧记录后再合并写入。
         const storedHistory = this.historyRead ? [] : this.readCalculationHistory();
@@ -686,7 +698,9 @@ Page({
     },
 
     reset() {
+        this.stopRiskObserver();
         this.setData({
+            conflict: null,
             advancedExpanded: false,
             inputHint: EMPTY_INPUT_HINT,
             duration: '',
@@ -758,6 +772,7 @@ Page({
             return;
         }
 
+        this.visibleRiskResult = null;
         this.setData({
             duration: Number(item.duration).toFixed(2),
             finalDuration: Number(item.finalDuration).toFixed(2),
@@ -767,13 +782,15 @@ Page({
             totalFrames: Math.round(Number(item.totalFrames)),
             selectedPresetIndex: null,
             selectedPreset: null,
+            conflict: null,
+            riskAcknowledged: false,
             lastResult: item,
             inputHint: '',
             riskWarnings: this.getRiskWarnings(item),
             calculatedFields: item.calculatedFields || this.getDefaultHistoryCalculatedFields(),
             isCalculated: true,
             showResetButton: true
-        });
+        }, () => this.observeRiskPanel());
         this.resetUserInputs();
         this.track('history_load', { index, planId: item.planId, sceneKey: item.sceneKey });
         wx.showToast({
@@ -1178,6 +1195,17 @@ Page({
     },
 
     onShow() {
+        this.pageHidden = false;
         this.track('page_view');
+        this.observeRiskPanel();
+    },
+
+    onHide() {
+        this.pageHidden = true;
+        this.stopRiskObserver();
+    },
+
+    onUnload() {
+        this.onHide();
     }
 });

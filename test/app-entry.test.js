@@ -554,3 +554,27 @@ test('a source read failure reports an unknown first source without overwriting 
   assert.deepEqual(entries().at(-1).payload.currentSource, { channel: 'tutorial' });
   assert.deepEqual(storage.get(FIRST_SOURCE_KEY), PHOTO_CLUB);
 });
+
+test('D11 serialized events join the selected basis, risky result and acknowledgement', (t) => {
+  const { app, events, loadPage } = launchApp(t);
+  app.onLaunch({ path: INDEX, scene: 1001 });
+  const page = loadPage(INDEX);
+  for (const [id, value] of Object.entries({ duration: '10', finalDuration: '10', interval: '0.5' })) {
+    page.inputChange({ currentTarget: { id }, detail: { value } });
+  }
+  page.calculate();
+  const index = page.data.conflict.choices.findIndex(choice => choice.basisFields.includes('duration') &&
+    choice.basisFields.includes('interval'));
+  page.chooseConflictBasis({ currentTarget: { dataset: { index } } });
+  page.acknowledgeRisks();
+  const records = events.slice(1);
+  assert.deepEqual(records.map(({ event }) => event), [
+    'calculate_conflict_prompt', 'calculate_conflict_resolution', 'calculate_success',
+    'plan_effective_use', 'risk_warning_display', 'risk_warning_handle'
+  ]);
+  assert.ok(records.every(({ payload }) => payload.planId === page.data.lastResult.planId));
+  assert.deepEqual(records[1].payload.basisFields, ['duration', 'interval']);
+  assert.deepEqual(records.at(-1).payload, {
+    planId: page.data.lastResult.planId, action: 'acknowledge', riskWarningTypes: ['high_total_frames', 'short_interval']
+  });
+});

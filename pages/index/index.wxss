@@ -278,6 +278,11 @@ button {
     /* 单位左对齐 */
 }
 
+.conflict-choice {
+    margin: 12px 0;
+}
+
+.conflict-panel,
 .risk-panel {
     width: calc(100% - 32px);
     margin: 12px 0 0;

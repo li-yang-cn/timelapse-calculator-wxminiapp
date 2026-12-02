@@ -180,7 +180,7 @@ test('resolveCalculation rejects total frames that conflict with final duration'
     isValid: false,
     code: 'total_frames_final_duration_conflict',
     message: '按成片时长应为250张',
-    resolution: null
+    hasConflict: false
   });
 });
 
@@ -222,10 +222,7 @@ test('resolveCalculation rejects capture frame differences greater than rounding
     isValid: false,
     code: 'total_frames_capture_conflict',
     message: '按拍摄参数应为300张',
-    resolution: {
-      basisFields: ['duration', 'interval'],
-      description: '以拍摄时长和拍摄间隔为准，自动调整成片时长和总张数'
-    }
+    hasConflict: true
   });
 });
 
@@ -244,10 +241,7 @@ test('resolveCalculation rejects final duration that conflicts with capture sett
     isValid: false,
     code: 'final_duration_capture_conflict',
     message: '按拍摄参数成片约12秒',
-    resolution: {
-      basisFields: ['duration', 'interval'],
-      description: '以拍摄时长和拍摄间隔为准，自动调整成片时长和总张数'
-    }
+    hasConflict: true
   });
 });
 
@@ -542,42 +536,33 @@ test('D08 advanced inputs survive collapsing and both current and legacy history
   assert.equal(page.data.totalFrames, 250);
 });
 
-test('calculate offers a resolution and applies it when accepted', () => {
-  const page = loadIndexPage();
-  const events = [];
-  page.track = (event, payload) => {
-    events.push({ event, payload });
-  };
-  page.data.duration = '10';
-  page.data.finalDuration = '10';
-  page.data.interval = '2';
-
-  page.calculate();
-
-  assert.equal(page.data.isCalculated, false);
-  assert.equal(page._modalCalls.length, 1);
-  assert.equal(page._modalCalls[0].confirmText, '接受');
-  assert.equal(page._modalCalls[0].cancelText, '拒绝');
-  assert.equal(
-    page._modalCalls[0].content,
-    '按拍摄参数成片约12秒\n\n建议：以拍摄时长和拍摄间隔为准，自动调整成片时长和总张数'
-  );
-  assert.equal(events[0].event, 'calculate_conflict_prompt');
-
-  page._modalCalls[0].success({ confirm: true, cancel: false });
-
-  assert.equal(page.data.isCalculated, true);
-  assert.equal(page.data.duration, '10.00');
-  assert.equal(page.data.finalDuration, '12.00');
-  assert.equal(page.data.interval, '2.00');
-  assert.equal(page.data.totalFrames, 300);
-  assert.deepEqual(events.map((item) => item.event), [
-    'calculate_conflict_prompt',
-    'calculate_conflict_resolution',
-    'calculate_success',
-    'plan_effective_use'
-  ]);
-  assert.equal(events[1].payload.action, 'accept');
+test('D11 previews changed values and recalculates from each selected basis', () => {
+  for (const [basis, changes, interval, frames] of [
+    [['duration', 'interval'], ['成片时长：10秒 → 12秒', '总张数：未填 → 300张'], '2.00', 300],
+    [['duration', 'finalDuration'], ['拍摄间隔：2秒 → 2.4秒', '总张数：未填 → 250张'], '2.40', 250]
+  ]) {
+    const page = loadIndexPage();
+    const events = [];
+    page.track = (event, payload) => events.push({ event, payload });
+    for (const [id, value] of Object.entries({ duration: '10', finalDuration: '10', interval: '2' })) {
+      page.inputChange({ currentTarget: { id }, detail: { value } });
+    }
+    page.calculate();
+    assert.equal(page.data.history.length, 0);
+    const index = page.data.conflict.choices.findIndex(choice => choice.basisFields.join() === basis.join());
+    assert.deepEqual(page.data.conflict.choices[index].changes, changes);
+    page.chooseConflictBasis({ currentTarget: { dataset: { index } } });
+    assert.equal(page.data.conflict, null);
+    assert.equal(page.data.interval, interval);
+    assert.equal(page.data.totalFrames, frames);
+    assert.deepEqual(page.getCurrentProvidedFields().sort(), [...basis].sort());
+    assert.equal(page.data.history.length, 1);
+    assert.deepEqual(events.map(item => item.event), [
+      'calculate_conflict_prompt', 'calculate_conflict_resolution', 'calculate_success', 'plan_effective_use'
+    ]);
+    assert.deepEqual(events[1].payload.basisFields, basis);
+    assert.ok(events.every(item => item.payload.planId === page.data.lastResult.planId));
+  }
 });
 
 test('D10 result card offers plan actions beside the interval and frame count', () => {
@@ -590,7 +575,7 @@ test('D10 result card offers plan actions beside the interval and frame count', 
   assert.match(card, /bindtap="copyResult">复制结果/);
 });
 
-test('calculate preserves conflicting input when resolution is rejected', () => {
+test('D11 cancellation preserves conflicting inputs and history', () => {
   const page = loadIndexPage();
   const events = [];
   page.track = (event, payload) => {
@@ -601,7 +586,9 @@ test('calculate preserves conflicting input when resolution is rejected', () => 
   page.data.interval = '2';
 
   page.calculate();
-  page._modalCalls[0].success({ confirm: false, cancel: true });
+  page.cancelConflict();
+  assert.equal(page.data.conflict, null);
+  assert.equal(page.data.history.length, 0);
 
   assert.equal(page.data.duration, '10');
   assert.equal(page.data.finalDuration, '10');
@@ -771,4 +758,54 @@ test('D09 invalid input identifies the field and can be corrected in place', () 
   assert.match(page.data.inputHint, /拍摄时长和成片时长/);
   page.loadHistory({ currentTarget: { dataset: { index: 0 } } });
   assert.equal(page.data.inputHint, '');
+});
+
+test('D11 risk display requires exposure and acknowledgement applies once to the displayed plan', () => {
+  const page = loadIndexPage();
+  const events = [];
+  const observers = [];
+  page.track = (event, payload) => events.push({ event, payload });
+  page.createIntersectionObserver = () => {
+    const observer = {
+      relativeToViewport() { return this; },
+      observe(selector, callback) {
+        assert.equal(selector, '.risk-panel');
+        this.notify = ratio => callback({ intersectionRatio: ratio });
+      },
+      disconnect() { this.disconnected = true; }
+    };
+    observers.push(observer);
+    return observer;
+  };
+  page.applyPreset({ currentTarget: { dataset: { index: 2 } } });
+  const { planId } = page.data.lastResult;
+  observers[0].notify(0);
+  page.onHide();
+  observers[0].notify(1);
+  assert.equal(events.some(item => item.event === 'risk_warning_display'), false);
+  page.onShow();
+  observers[1].notify(0.25);
+  observers[1].notify(1);
+  page.acknowledgeRisks();
+  page.acknowledgeRisks();
+  const risks = events.filter(item => item.event.startsWith('risk_warning_'));
+  assert.deepEqual(risks.map(item => item.event), ['risk_warning_display', 'risk_warning_handle']);
+  assert.ok(risks.every(item => item.payload.planId === planId));
+  assert.deepEqual(risks[0].payload.riskWarningTypes, ['long_duration']);
+  assert.equal(page.data.riskAcknowledged, true);
+  page.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  assert.deepEqual(page.data.riskWarnings, []);
+  page.loadHistory({ currentTarget: { dataset: { index: 1 } } });
+  assert.equal(page.data.riskAcknowledged, false);
+  observers[2].notify(1);
+  assert.equal(events.at(-1).event, 'risk_warning_display');
+  assert.equal(events.at(-1).payload.planId, planId);
+});
+
+test('D11 page exposes previews, basis selection, cancellation and risk acknowledgement', () => {
+  const template = fs.readFileSync(path.join(__dirname, '../pages/index/index.wxml'), 'utf8');
+  for (const binding of ['chooseConflictBasis', 'cancelConflict', 'acknowledgeRisks']) {
+    assert.ok(template.includes('bindtap="' + binding + '"'));
+  }
+  assert.match(template, /wx:for="{{item.changes}}"/);
 });
