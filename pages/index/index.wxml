@@ -146,4 +146,11 @@
     <button class="clear-button" bindtap="clearcache">清空历史</button>
 </view>
 
+<view wx:if="{{developerTools}}" class="history">
+    <view class="history-title">开发者自测 · 分享方案</view>
+    <button disabled="{{!lastResult}}" bindtap="exportSelfTestPath">生成当前方案路径</button>
+    <textarea value="{{selfTestPath}}" maxlength="513" auto-height placeholder="粘贴方案路径（最多 512 字符）" bindinput="editSelfTestPath"></textarea>
+    <button bindtap="importSelfTestPath">导入并重算</button>
+</view>
+
 <canvas type="2d" id="shareCanvas" class="share-canvas"></canvas>

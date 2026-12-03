@@ -809,3 +809,101 @@ test('D11 page exposes previews, basis selection, cancellation and risk acknowle
   }
   assert.match(template, /wx:for="{{item.changes}}"/);
 });
+
+function openShareSelfTest() {
+  const page = loadIndexPage();
+  wx.getAccountInfoSync = () => ({ miniProgram: { envVersion: 'develop' } });
+  page.onLoad();
+  return page;
+}
+
+test('D12 developer panel round-trips each independent basis using unrounded inputs', () => {
+  const { parseSharePath } = require('../utils/share-plan');
+  for (const inputs of [
+    { duration: 10, finalDuration: 10.0199 },
+    { duration: 10, interval: 2.499 },
+    { duration: 10, totalFrames: 251 },
+    { interval: 2.499, finalDuration: 10.0199 },
+    { interval: 2.499, totalFrames: 251 }
+  ]) {
+    const page = openShareSelfTest();
+    page.setData(inputs);
+    page.calculate();
+    const original = page.data.lastResult;
+    page.exportSelfTestPath();
+    const parsed = parseSharePath(page.data.selfTestPath);
+    assert.deepEqual([...parsed.providedFields].sort(), Object.keys(inputs).sort());
+    for (const field of Object.keys(inputs)) assert.equal(parsed.inputs[field], inputs[field]);
+    page.reset();
+    page.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+    const events = [];
+    page.track = (name) => events.push(name);
+    page.importSelfTestPath();
+    const imported = page.data.lastResult;
+    assert.notEqual(imported.planId, original.planId);
+    assert.deepEqual({ ...imported, planId: original.planId }, original);
+    assert.equal(page.data.selectedPreset, null);
+    assert.deepEqual(events, ['calculate_success']);
+  }
+});
+
+test('D12 all scene snapshots restore and export only permitted parameters', () => {
+  const page = openShareSelfTest();
+  for (const [index, preset] of page.data.presets.entries()) {
+    page.applyPreset({ currentTarget: { dataset: { index } } });
+    page.exportSelfTestPath();
+    const firstPath = page.data.selfTestPath;
+    assert.match(firstPath, /^\/pages\/index\/index\?v=1&sceneKey=[a-z]+&shareBatch=share_[a-z0-9_]+&fps=25&duration=\d+&finalDuration=\d+$/);
+    page.exportSelfTestPath();
+    assert.notEqual(firstPath, page.data.selfTestPath);
+    page.reset();
+    page.importSelfTestPath();
+    assert.equal(page.data.selectedPresetIndex, index);
+    assert.equal(page.data.lastResult.sceneKey, preset.sceneKey);
+    assert.equal(page.data.lastResult.totalFrames, preset.finalDuration * preset.frameRate);
+  }
+});
+
+test('D12 invalid imports preserve manual inputs and history, and allow recovery', () => {
+  const page = openShareSelfTest();
+  page.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  page.exportSelfTestPath();
+  const path = page.data.selfTestPath;
+  const boundaryPath = (path + '.').padEnd(512, '0');
+  const { parseSharePath } = require('../utils/share-plan');
+  assert.equal(parseSharePath(boundaryPath).inputs.finalDuration, 15);
+  assert.equal(parseSharePath(boundaryPath + '0'), null);
+  page.reset();
+  page.setData({ duration: '10' });
+  for (const invalid of [
+    '', path.replace('v=1', 'v=2'), path.replace('pages/index', 'pages/other'),
+    path.replace('sunset', 'unknown'), path.replace('share_', 'other_'),
+    path + '&fps=30', path + '&note=text', path.replace('duration=90', 'totalFrames=375'),
+    path.replace('duration=90', 'interval=0'), path.replace('duration=90', 'interval=-1'),
+    path.replace('fps=25', 'fps=23'), path.replace('duration=90', 'duration=1e300'),
+    path.replace('finalDuration=15', 'totalFrames=1.5'), path.replace('duration=90', 'duration=0.00001'),
+    path.replace('duration=90', 'duration=90%20'), path + '0'.repeat(512)
+  ]) {
+    page.editSelfTestPath({ detail: { value: invalid } });
+    page.importSelfTestPath();
+    assert.equal(page.data.lastResult, null);
+    assert.equal(page.data.duration, '10');
+    assert.equal(page.data.history.length, 1);
+    assert.match(page._toastCalls.at(-1).title, /路径无效/);
+  }
+  page.setData({ finalDuration: '10' });
+  page.calculate();
+  assert.equal(page.data.lastResult.interval, 2.4);
+});
+
+test('D12 panel is bound on the calculator and restricted to development', () => {
+  const template = fs.readFileSync(path.join(path.dirname(pagePath), 'index.wxml'), 'utf8');
+  for (const binding of ['wx:if="{{developerTools}}"', 'bindtap="exportSelfTestPath"',
+    'bindinput="editSelfTestPath"', 'bindtap="importSelfTestPath"']) assert.ok(template.includes(binding));
+  for (const envVersion of ['develop', 'trial', 'release', 'unknown']) {
+    const page = loadIndexPage();
+    wx.getAccountInfoSync = () => ({ miniProgram: { envVersion } });
+    page.onLoad();
+    assert.equal(page.data.developerTools, envVersion === 'develop');
+  }
+});

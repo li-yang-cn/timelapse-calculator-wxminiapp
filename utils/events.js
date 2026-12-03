@@ -55,6 +55,7 @@ const SCHEMAS = new Map(Object.entries({
     page_view: {},
     calculate_success: {
         ...calculation,
+        source: oneOf('manual', 'preset', 'self_test'),
         planId: plan.planId,
         calculatedFields: enumList(CALCULATION_FIELDS),
         riskWarningCount: integerIn(0, RISK_TYPES.length),
@@ -137,4 +138,4 @@ function trackPage(page, name, event = 'page_view', payload) {
     trackEvent(event, name, app.globalData, payload, page.pageInstanceId);
 }
 
-module.exports = { trackEvent, trackPage, MAX_EVENT_BYTES };
+module.exports = { getEnvironment, trackEvent, trackPage, MAX_EVENT_BYTES };

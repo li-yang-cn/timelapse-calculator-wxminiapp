@@ -1,5 +1,5 @@
 var log = require('../../utils/logs/logs')
-const { trackPage } = require('../../utils/events');
+const { trackPage, getEnvironment } = require('../../utils/events');
 const { createRuntimeId, isRuntimeId } = require('../../utils/entry');
 
 const FRAME_CONSISTENCY_TOLERANCE = 1;
@@ -9,13 +9,7 @@ const INPUT_RULES = {
     interval: { label: '拍摄间隔' },
     totalFrames: { label: '总张数', integer: true }
 };
-const INPUT_BASES = [
-    ['duration', 'finalDuration'],
-    ['duration', 'interval'],
-    ['duration', 'totalFrames'],
-    ['finalDuration', 'interval'],
-    ['interval', 'totalFrames']
-];
+const { INPUT_BASES, FRAME_RATES, createSharePath, parseSharePath } = require('../../utils/share-plan');
 const FIELD_UNITS = { duration: '分', finalDuration: '秒', interval: '秒', totalFrames: '张' };
 const EMPTY_INPUT_HINT = '先填写拍摄时长和成片时长，即可算出拍摄间隔和张数。';
 
@@ -26,7 +20,7 @@ Page({
         frameRate: 25, // 帧速率（fps），默认为25
         interval: '', // 拍摄间隔（秒）
         totalFrames: '', // 总张数
-        frameRates: [24, 25, 30, 60], // 可选帧速率
+        frameRates: FRAME_RATES, // 可选帧速率
         frameRateIndex: 1, // 默认帧速率索引
         presets: [{
                 emoji: '☁️',
@@ -101,6 +95,8 @@ Page({
         historyExpanded: false,
         lastResult: null,
         shareImageGenerating: false,
+        developerTools: false,
+        selfTestPath: '',
         riskWarnings: [],
         calculatedFields: {
             duration: false,
@@ -327,13 +323,17 @@ Page({
         this.trackPlanUse(resultRecord, 'calculate');
     },
 
-    showCalculationResult(values, providedFields, presetIndex = null, planId = createRuntimeId('plan')) {
+    showCalculationResult(values, providedFields, presetIndex = null, planId = createRuntimeId('plan'), snapshot = null) {
         const { duration, finalDuration, frameRate, interval, totalFrames } = values;
         const preset = this.data.presets[presetIndex];
-        const sceneKey = preset ? preset.sceneKey : this.data.lastResult?.sceneKey;
+        const sceneKey = preset?.sceneKey || (snapshot ? undefined : this.data.lastResult?.sceneKey);
+        const original = snapshot ? snapshot.inputs : (preset || this.data);
+        const inputValues = {};
+        for (const field of providedFields) inputValues[field] = Number(original[field]);
         const calculatedFields = this.getCalculatedFields(providedFields);
         const resultRecord = {
             ...values,
+            inputValues,
             calculatedFields,
             planId,
             ...(sceneKey ? { sceneKey } : {})
@@ -348,7 +348,7 @@ Page({
             frameRateIndex: this.getFrameRateIndex(frameRate),
             interval: interval.toFixed(2),
             totalFrames,
-            ...(preset ? { selectedPresetIndex: presetIndex, selectedPreset: preset } : {}),
+            ...(preset || snapshot ? { selectedPresetIndex: presetIndex, selectedPreset: preset || null } : {}),
             conflict: null,
             riskAcknowledged: false,
             lastResult: resultRecord,
@@ -360,7 +360,7 @@ Page({
         }, () => this.observeRiskPanel());
         this.resetUserInputs();
         this.track('calculate_success', {
-            source: preset ? 'preset' : 'manual',
+            source: snapshot ? 'self_test' : (preset ? 'preset' : 'manual'),
             planId: resultRecord.planId,
             sceneKey,
             presetIndex,
@@ -1184,10 +1184,36 @@ Page({
         });
     },
 
+    exportSelfTestPath() {
+        if (!this.data.developerTools) return;
+        const path = createSharePath(this.data.lastResult, this.resolveCalculation);
+        this.setData({ selfTestPath: path || '' });
+        if (!path) wx.showToast({ title: '此结果无法用两个独立参数还原，请重新计算', icon: 'none' });
+    },
+
+    editSelfTestPath(e) {
+        this.setData({ selfTestPath: e.detail.value });
+    },
+
+    importSelfTestPath() {
+        if (!this.data.developerTools) return;
+        const snapshot = parseSharePath(this.data.selfTestPath);
+        const result = snapshot && this.resolveCalculation(snapshot.inputs);
+        if (!result || !result.isValid) {
+            wx.showToast({ title: '方案路径无效，可继续手动计算', icon: 'none' });
+            return;
+        }
+        const index = this.data.presets.findIndex(preset => preset.sceneKey === snapshot.sceneKey);
+        this.showCalculationResult(result.values, snapshot.providedFields, index < 0 ? null : index,
+            createRuntimeId('plan'), snapshot);
+        wx.showToast({ title: '方案已导入', icon: 'none' });
+    },
+
     onLoad() {
         const history = this.readCalculationHistory() || [];
         if (this.historyRead) this.writeCalculationHistory(history);
         this.setData({
+            developerTools: getEnvironment() === 'develop',
             frameRate: this.data.frameRates[1], // 默认设置为25fps
             history,
             historyIsEmpty: history.length === 0
