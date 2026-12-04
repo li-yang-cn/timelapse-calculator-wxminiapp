@@ -9,7 +9,7 @@ const INPUT_RULES = {
     interval: { label: '拍摄间隔' },
     totalFrames: { label: '总张数', integer: true }
 };
-const { INPUT_BASES, FRAME_RATES, createSharePath, parseSharePath } = require('../../utils/share-plan');
+const { INPUT_BASES, FRAME_RATES, createSharePath, parseSharePath, parseShareQuery } = require('../../utils/share-plan');
 const FIELD_UNITS = { duration: '分', finalDuration: '秒', interval: '秒', totalFrames: '张' };
 const EMPTY_INPUT_HINT = '先填写拍摄时长和成片时长，即可算出拍摄间隔和张数。';
 
@@ -326,7 +326,8 @@ Page({
     showCalculationResult(values, providedFields, presetIndex = null, planId = createRuntimeId('plan'), snapshot = null) {
         const { duration, finalDuration, frameRate, interval, totalFrames } = values;
         const preset = this.data.presets[presetIndex];
-        const sceneKey = preset?.sceneKey || (snapshot ? undefined : this.data.lastResult?.sceneKey);
+        const sceneKey = preset?.sceneKey || (snapshot ? undefined : this.draftSceneKey);
+        this.draftSceneKey = sceneKey;
         const original = snapshot ? snapshot.inputs : (preset || this.data);
         const inputValues = {};
         for (const field of providedFields) inputValues[field] = Number(original[field]);
@@ -348,6 +349,7 @@ Page({
             frameRateIndex: this.getFrameRateIndex(frameRate),
             interval: interval.toFixed(2),
             totalFrames,
+            ...(snapshot && presetIndex >= 3 ? { moreScenesExpanded: true } : {}),
             ...(preset || snapshot ? { selectedPresetIndex: presetIndex, selectedPreset: preset || null } : {}),
             conflict: null,
             riskAcknowledged: false,
@@ -360,7 +362,7 @@ Page({
         }, () => this.observeRiskPanel());
         this.resetUserInputs();
         this.track('calculate_success', {
-            source: snapshot ? 'self_test' : (preset ? 'preset' : 'manual'),
+            source: snapshot ? snapshot.source : (preset ? 'preset' : 'manual'),
             planId: resultRecord.planId,
             sceneKey,
             presetIndex,
@@ -698,6 +700,7 @@ Page({
     },
 
     reset() {
+        this.draftSceneKey = undefined;
         this.stopRiskObserver();
         this.setData({
             conflict: null,
@@ -772,6 +775,7 @@ Page({
             return;
         }
 
+        this.draftSceneKey = item.sceneKey;
         this.visibleRiskResult = null;
         this.setData({
             duration: Number(item.duration).toFixed(2),
@@ -1197,19 +1201,37 @@ Page({
 
     importSelfTestPath() {
         if (!this.data.developerTools) return;
-        const snapshot = parseSharePath(this.data.selfTestPath);
+        this.restoreSharePlan(parseSharePath(this.data.selfTestPath), 'self_test');
+    },
+
+    onShareAppMessage() {
+        const result = this.data.lastResult;
+        const shareBatch = createRuntimeId('share');
+        const path = createSharePath(result, this.resolveCalculation, shareBatch);
+        if (!path) {
+            if (result) wx.showToast({ title: '此结果无法还原，将分享计算器首页', icon: 'none' });
+            return { title: '延时摄影计算器', path: '/pages/index/index' };
+        }
+        this.track('share_intent', { planId: result.planId, sceneKey: result.sceneKey, shareBatch });
+        return { title: `每隔 ${result.interval} 秒拍一张，共 ${result.totalFrames} 张`, path };
+    },
+
+    restoreSharePlan(snapshot, source) {
         const result = snapshot && this.resolveCalculation(snapshot.inputs);
         if (!result || !result.isValid) {
             wx.showToast({ title: '方案路径无效，可继续手动计算', icon: 'none' });
             return;
         }
         const index = this.data.presets.findIndex(preset => preset.sceneKey === snapshot.sceneKey);
-        this.showCalculationResult(result.values, snapshot.providedFields, index < 0 ? null : index,
-            createRuntimeId('plan'), snapshot);
+        const record = this.showCalculationResult(result.values, snapshot.providedFields, index < 0 ? null : index,
+            createRuntimeId('plan'), { ...snapshot, source });
+        if (source === 'share') {
+            this.track('shared_plan_open', { planId: record.planId, sceneKey: record.sceneKey, shareBatch: snapshot.shareBatch });
+        }
         wx.showToast({ title: '方案已导入', icon: 'none' });
     },
 
-    onLoad() {
+    onLoad(query = {}) {
         const history = this.readCalculationHistory() || [];
         if (this.historyRead) this.writeCalculationHistory(history);
         this.setData({
@@ -1218,6 +1240,9 @@ Page({
             history,
             historyIsEmpty: history.length === 0
         });
+        if (['v', 'shareBatch'].some(key => Object.prototype.hasOwnProperty.call(query, key))) {
+            this.restoreSharePlan(parseShareQuery(query), 'share');
+        }
     },
 
     onShow() {

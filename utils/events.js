@@ -26,6 +26,8 @@ const plan = {
     sceneKey
 };
 
+const sharedPlan = { ...plan, shareBatch: value => isRuntimeId(value, 'share') ? value : undefined };
+
 const calculation = {
     source: oneOf('manual', 'preset'),
     sceneKey,
@@ -55,7 +57,7 @@ const SCHEMAS = new Map(Object.entries({
     page_view: {},
     calculate_success: {
         ...calculation,
-        source: oneOf('manual', 'preset', 'self_test'),
+        source: oneOf('manual', 'preset', 'self_test', 'share'),
         planId: plan.planId,
         calculatedFields: enumList(CALCULATION_FIELDS),
         riskWarningCount: integerIn(0, RISK_TYPES.length),
@@ -78,6 +80,8 @@ const SCHEMAS = new Map(Object.entries({
     history_load: { index: integerIn(0, Number.MAX_SAFE_INTEGER), ...plan },
     copy_result: { source: oneOf('history', 'current'), ...riskFlag, ...plan },
     plan_effective_use: { ...plan, action: oneOf('calculate', 'use_plan', 'copy_result') },
+    share_intent: sharedPlan,
+    shared_plan_open: sharedPlan,
     share_image_generated: riskFlag,
     share_image_failed: { stage: oneOf('generate') },
     share_image_action: { action: oneOf('share', 'save', 'preview'), result: oneOf('success', 'failed') }

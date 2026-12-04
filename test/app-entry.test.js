@@ -56,7 +56,7 @@ function launchApp(t, { envVersion, onLog, storage = new Map() } = {}) {
   delete require.cache[require.resolve('../app')];
   require('../app');
 
-  function loadPage(route) {
+  function loadPage(route, query) {
     let page;
     globalThis.Page = (definition) => {
       page = {
@@ -68,7 +68,7 @@ function launchApp(t, { envVersion, onLog, storage = new Map() } = {}) {
     const file = `../${route}`;
     delete require.cache[require.resolve(file)];
     require(file);
-    page.onLoad();
+    page.onLoad(query);
     if (page.onReady) page.onReady();
     return page;
   }
@@ -306,7 +306,7 @@ test('D10 preset display, explicit use and manual calculation join by plan ID', 
   assert.equal(manual.payload.planId, page.data.lastResult.planId);
   assert.notEqual(manual.payload.planId, preset.payload.planId);
   assert.equal(manualUse.event, 'plan_effective_use');
-  assert.deepEqual(manualUse.payload, { planId: manual.payload.planId, action: 'calculate' });
+  assert.deepEqual(manualUse.payload, { planId: manual.payload.planId, sceneKey: 'sunset', action: 'calculate' });
   assert.ok(messages.every((message) => Buffer.byteLength(message, 'utf8') <= MAX_EVENT_BYTES));
 
   page.track('plan_effective_use', { planId: 'unstructured value', action: 'use_plan' });
@@ -577,4 +577,35 @@ test('D11 serialized events join the selected basis, risky result and acknowledg
   assert.deepEqual(records.at(-1).payload, {
     planId: page.data.lastResult.planId, action: 'acknowledge', riskWarningTypes: ['high_total_frames', 'short_interval']
   });
+});
+
+test('D13 trial cold launch links serialized share intent, open and explicit use', t => {
+  const sender = launchApp(t, { envVersion: 'trial' });
+  sender.app.onLaunch({ path: INDEX, scene: 1001 });
+  const page = sender.loadPage(INDEX);
+  page.applyPreset({ currentTarget: { dataset: { index: 3 } } });
+  const card = page.onShareAppMessage();
+  const intent = sender.events.at(-1);
+  assert.equal(intent.event, 'share_intent');
+  const url = new URL(card.path, 'https://example.invalid');
+  const query = Object.fromEntries(url.searchParams);
+  assert.equal(intent.payload.shareBatch, query.shareBatch);
+
+  const receiver = launchApp(t, { envVersion: 'trial' });
+  const options = { path: url.pathname.slice(1), scene: 1007, query };
+  receiver.app.onLaunch(options);
+  receiver.app.onShow(options);
+  const opened = receiver.loadPage(options.path, query);
+  opened.onShow();
+  assert.equal(opened.data.moreScenesExpanded, true);
+  assert.deepEqual(receiver.events.map(e => e.event),
+    ['entry_open', 'calculate_success', 'shared_plan_open', 'page_view']);
+  const received = receiver.events[2];
+  assert.equal(receiver.events[1].payload.source, 'share');
+  assert.deepEqual(received.payload, {
+    planId: opened.data.lastResult.planId, sceneKey: 'traffic', shareBatch: intent.payload.shareBatch
+  });
+  opened.usePlan();
+  assert.equal(receiver.events.at(-1).payload.planId, received.payload.planId);
+  assert.equal(receiver.events.at(-1).entryId, received.entryId);
 });

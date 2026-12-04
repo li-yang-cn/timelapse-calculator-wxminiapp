@@ -907,3 +907,64 @@ test('D12 panel is bound on the calculator and restricted to development', () =>
     assert.equal(page.data.developerTools, envVersion === 'develop');
   }
 });
+
+test('D13 native friend card restores an edited sunset on an independent calculator', () => {
+  const template = fs.readFileSync(path.join(path.dirname(pagePath), 'index.wxml'), 'utf8');
+  assert.match(template, /<button open-type="share">分享给好友<\/button>/);
+  const sender = loadIndexPage();
+  sender.onLoad();
+  sender.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  sender.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '45' } });
+  sender.calculate();
+  const sent = [];
+  sender.track = (event, payload) => sent.push({ event, payload });
+  const card = sender.onShareAppMessage({ from: 'button' });
+  const url = new URL(card.path, 'https://example.invalid');
+  assert.equal(url.pathname, '/pages/index/index');
+  assert.equal(sent[0].event, 'share_intent');
+  assert.equal(sent[0].payload.shareBatch, url.searchParams.get('shareBatch'));
+  assert.notEqual(sender.onShareAppMessage({ from: 'menu' }).path, card.path);
+
+  const receiver = loadIndexPage();
+  const received = [];
+  receiver.track = (event, payload) => received.push({ event, payload });
+  receiver.onLoad(Object.fromEntries(url.searchParams));
+  receiver.onShow();
+  assert.equal(receiver.data.developerTools, false);
+  assert.equal(receiver.data.selectedPreset.sceneKey, 'sunset');
+  const result = receiver.data.lastResult;
+  assert.notEqual(result.planId, sender.data.lastResult.planId);
+  assert.deepEqual({ ...result, planId: sender.data.lastResult.planId }, sender.data.lastResult);
+  assert.equal(result.interval, 7.2);
+  assert.equal(result.totalFrames, 375);
+  assert.equal(receiver.data.history.length, 1);
+  assert.deepEqual(received.map(e => e.event), ['calculate_success', 'shared_plan_open', 'page_view']);
+  assert.equal(received[0].payload.source, 'share');
+  assert.equal(received[1].payload.shareBatch, sent[0].payload.shareBatch);
+  assert.equal(received[1].payload.planId, result.planId);
+  receiver.usePlan();
+  assert.equal(received.at(-1).event, 'plan_effective_use');
+  assert.equal(received.at(-1).payload.planId, result.planId);
+});
+
+test('D13 ordinary entries and damaged native cards leave a usable calculator', () => {
+  const sender = loadIndexPage();
+  assert.equal(sender.onShareAppMessage().path, '/pages/index/index');
+  sender.applyPreset({ currentTarget: { dataset: { index: 0 } } });
+  const query = Object.fromEntries(new URLSearchParams(sender.onShareAppMessage().path.split('?')[1]));
+  for (const changes of [{ v: '2' }, { duration: '0' }, { duration: '0.000001' },
+    { finalDuration: '1'.repeat(513) }, { duration: 12 }, { duration: '5&fps=30' }, { extra: 'x' }]) {
+    const receiver = loadIndexPage();
+    receiver.onLoad({ ...query, ...changes });
+    assert.match(receiver._toastCalls.at(-1).title, /路径无效/);
+    assert.equal(receiver.data.history.length, 0);
+    assert.equal(receiver.data.lastResult, null);
+    receiver.setData({ duration: '10', finalDuration: '10' });
+    receiver.calculate();
+    assert.equal(receiver.data.lastResult.interval, 2.4);
+  }
+  const ordinary = loadIndexPage();
+  ordinary.onLoad({ channel: 'tutorial', campaign: 'sunset' });
+  assert.equal(ordinary._toastCalls.length, 0);
+  assert.equal(ordinary.data.lastResult, null);
+});

@@ -42,10 +42,17 @@ function parseSharePath(path) {
     return { sceneKey, shareBatch, inputs, providedFields: basis };
 }
 
-function createSharePath(record, solve) {
+function parseShareQuery(query) {
+    const entries = Object.entries(query);
+    if (entries.length !== 6 || entries.some(([key, value]) =>
+        typeof value !== 'string' || key.length + value.length > MAX_PATH_LENGTH ||
+        /[^a-zA-Z]/.test(key) || /[^a-zA-Z0-9_.-]/.test(value))) return null;
+    return parseSharePath(PREFIX + entries.map(([key, value]) => key + '=' + value).join('&'));
+}
+
+function createSharePath(record, solve, shareBatch = createRuntimeId('share')) {
     if (!record) return null;
     const original = record.inputValues || record;
-    const shareBatch = createRuntimeId('share');
     for (const basis of INPUT_BASES) {
         if (basis.some(field => record.calculatedFields && record.calculatedFields[field])) continue;
         const query = basis.map(field => field + '=' + Number(original[field])).join('&');
@@ -60,4 +67,4 @@ function createSharePath(record, solve) {
     return null;
 }
 
-module.exports = { INPUT_BASES, FRAME_RATES, parseSharePath, createSharePath };
+module.exports = { INPUT_BASES, FRAME_RATES, parseSharePath, parseShareQuery, createSharePath };
