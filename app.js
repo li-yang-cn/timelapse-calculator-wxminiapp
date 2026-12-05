@@ -2,14 +2,26 @@ const { trackEvent } = require('./utils/events');
 const { createRuntimeId, normalizeEntry, externalEntryKey } = require('./utils/entry');
 const { UNKNOWN_SOURCE, normalizeSource, createFirstSourceTracker } = require('./utils/attribution');
 
+const { parseShareQuery, hasShareQuery } = require('./utils/share-plan');
+
+function readForegroundEntry(options) {
+    const entry = normalizeEntry(options);
+    const query = options && options.query;
+    const share = entry.path === 'pages/index/index' && hasShareQuery(query)
+        ? { snapshot: parseShareQuery(query) } : null;
+    const key = externalEntryKey(entry);
+    return { entry, share, key: share ? JSON.stringify([key, share]) : key };
+}
+
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
 
 App({
     onLaunch(options) {
         this.backgroundedAt = null;
         this.getFirstSource = createFirstSourceTracker();
-        const entry = normalizeEntry(options);
-        this.lastExternalEntryKey = externalEntryKey(entry);
+        const { entry, key } = readForegroundEntry(options);
+        this.lastExternalEntryKey = key;
+        this.hasResumed = false;
         this.openEntry({ ...entry, path: entry.path || 'pages/index/index' }, 'cold_start');
 
         try {
@@ -34,13 +46,13 @@ App({
 
         const elapsed = Date.now() - this.backgroundedAt;
         this.backgroundedAt = null;
-        const entry = normalizeEntry(options);
-        const key = externalEntryKey(entry);
+        this.hasResumed = true;
+        const { entry, key, share } = readForegroundEntry(options);
         const newExternalEntry = key !== null && key !== this.lastExternalEntryKey;
         this.lastExternalEntryKey = key;
 
         if (newExternalEntry) {
-            this.openEntry(entry, 'external_entry');
+            this.openEntry(entry, 'external_entry', share);
         } else if (elapsed >= SESSION_TIMEOUT_MS) {
             this.openEntry({ ...entry, params: {} }, 'background_timeout');
         }
@@ -48,11 +60,12 @@ App({
     onHide() {
         if (this.backgroundedAt === null) this.backgroundedAt = Date.now();
     },
-    openEntry(entry, reason) {
+    openEntry(entry, reason, share = null) {
         const sessionId = createRuntimeId('s');
         const entryId = createRuntimeId('e');
         const currentSource = normalizeSource(entry.params) || UNKNOWN_SOURCE;
         const firstSource = this.getFirstSource(currentSource);
+        this.pendingShare = share && { ...share, entryId };
         this.globalData.sessionId = sessionId;
         this.globalData.entry = { ...entry, entryId, reason };
         trackEvent('entry_open', 'app', this.globalData, {

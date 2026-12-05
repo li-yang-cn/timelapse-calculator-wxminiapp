@@ -42,6 +42,10 @@ function parseSharePath(path) {
     return { sceneKey, shareBatch, inputs, providedFields: basis };
 }
 
+function hasShareQuery(query) {
+    return query && ['v', 'shareBatch'].some(key => Object.prototype.hasOwnProperty.call(query, key));
+}
+
 function parseShareQuery(query) {
     const entries = Object.entries(query);
     if (entries.length !== 6 || entries.some(([key, value]) =>
@@ -67,4 +71,4 @@ function createSharePath(record, solve, shareBatch = createRuntimeId('share')) {
     return null;
 }
 
-module.exports = { INPUT_BASES, FRAME_RATES, parseSharePath, parseShareQuery, createSharePath };
+module.exports = { INPUT_BASES, FRAME_RATES, parseSharePath, parseShareQuery, hasShareQuery, createSharePath };

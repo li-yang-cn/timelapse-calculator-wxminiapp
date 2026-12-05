@@ -423,3 +423,30 @@ button {
     font-size: 12px;
     line-height: 28px;
 }
+
+.share-choice {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.share-choice-dialog {
+    width: 78%;
+    max-width: 360px;
+    box-sizing: border-box;
+    padding: 20px;
+    border-radius: 12px;
+    background: #303030;
+    color: #eee;
+}
+
+.share-choice-dialog button {
+    margin-top: 12px;
+}

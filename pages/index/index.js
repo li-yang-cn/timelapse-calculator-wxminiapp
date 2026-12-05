@@ -9,7 +9,7 @@ const INPUT_RULES = {
     interval: { label: '拍摄间隔' },
     totalFrames: { label: '总张数', integer: true }
 };
-const { INPUT_BASES, FRAME_RATES, createSharePath, parseSharePath, parseShareQuery } = require('../../utils/share-plan');
+const { INPUT_BASES, FRAME_RATES, createSharePath, parseSharePath, parseShareQuery, hasShareQuery } = require('../../utils/share-plan');
 const FIELD_UNITS = { duration: '分', finalDuration: '秒', interval: '秒', totalFrames: '张' };
 const EMPTY_INPUT_HINT = '先填写拍摄时长和成片时长，即可算出拍摄间隔和张数。';
 
@@ -95,6 +95,7 @@ Page({
         historyExpanded: false,
         lastResult: null,
         shareImageGenerating: false,
+        pendingShare: null,
         developerTools: false,
         selfTestPath: '',
         riskWarnings: [],
@@ -1240,13 +1241,44 @@ Page({
             history,
             historyIsEmpty: history.length === 0
         });
-        if (['v', 'shareBatch'].some(key => Object.prototype.hasOwnProperty.call(query, key))) {
+        const app = typeof getApp === 'function' && getApp();
+        if (!app?.hasResumed && hasShareQuery(query)) {
             this.restoreSharePlan(parseShareQuery(query), 'share');
         }
     },
 
+    showPendingShare() {
+        const app = typeof getApp === 'function' && getApp();
+        const pending = app?.pendingShare;
+        if (!pending) {
+            if (this.data.pendingShare) this.setData({ pendingShare: null });
+            return;
+        }
+        const snapshot = pending.snapshot;
+        const result = snapshot && this.resolveCalculation(snapshot.inputs);
+        if (!result?.isValid) {
+            app.pendingShare = null;
+            this.setData({ pendingShare: null });
+            wx.showToast({ title: '方案路径无效，可继续手动计算', icon: 'none' });
+            return;
+        }
+        this.setData({ pendingShare: { entryId: pending.entryId, interval: result.values.interval.toFixed(2),
+            totalFrames: result.values.totalFrames } });
+    },
+
+    chooseSharedPlan(e) {
+        const app = getApp();
+        const pending = app.pendingShare;
+        const { entryId, action } = e.currentTarget.dataset;
+        if (!pending || pending.entryId !== entryId) return;
+        app.pendingShare = null;
+        this.setData({ pendingShare: null });
+        if (action === 'accept') this.restoreSharePlan(pending.snapshot, 'share');
+    },
+
     onShow() {
         this.pageHidden = false;
+        this.showPendingShare();
         this.track('page_view');
         this.observeRiskPanel();
     },

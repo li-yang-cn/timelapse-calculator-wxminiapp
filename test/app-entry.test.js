@@ -609,3 +609,93 @@ test('D13 trial cold launch links serialized share intent, open and explicit use
   assert.equal(receiver.events.at(-1).payload.planId, received.payload.planId);
   assert.equal(receiver.events.at(-1).entryId, received.entryId);
 });
+
+const warmCard = {
+  v: '1', sceneKey: 'sunset', shareBatch: 'share_demo_card_1', fps: '25', duration: '45', finalDuration: '15'
+};
+
+function resumeCard(app, query) {
+  app.onHide();
+  const options = { path: INDEX, scene: 1007, query };
+  app.onShow(options);
+  return options;
+}
+
+function chooseCard(page, action, entryId = page.data.pendingShare.entryId) {
+  page.chooseSharedPlan({ currentTarget: { dataset: { action, entryId } } });
+}
+
+test('D14 hot share keeps drafts through repeated entry and rejection, accepts a new batch once offline', t => {
+  const { app, loadPage, events, storage } = launchApp(t, { envVersion: 'trial' });
+  app.onLaunch({ path: INDEX, scene: 1001 });
+  const page = loadPage(INDEX);
+  page.applyPreset({ currentTarget: { dataset: { index: 0 } } });
+  page.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '17.5' } });
+  const { pendingShare, ...draft } = structuredClone(page.data);
+  const history = structuredClone(storage.get('calculationHistory'));
+  const offline = t.mock.fn(() => { throw new Error('offline'); });
+  wx.request = offline;
+  const options = resumeCard(app, warmCard);
+  page.onShow();
+  const first = page.data.pendingShare;
+  assert.deepEqual(first, { entryId: app.globalData.entry.entryId, interval: '7.20', totalFrames: 375 });
+  app.onShow(options);
+  resumeCard(app, warmCard);
+  page.onShow();
+  assert.deepEqual(page.data.pendingShare, first);
+  chooseCard(page, 'reject');
+  resumeCard(app, warmCard);
+  page.onShow();
+  assert.deepEqual(page.data, { ...draft, pendingShare });
+  assert.deepEqual(storage.get('calculationHistory'), history);
+
+  resumeCard(app, { ...warmCard, shareBatch: 'share_demo_card_2' });
+  page.onShow();
+  const second = page.data.pendingShare.entryId;
+  chooseCard(page, 'accept', first.entryId);
+  assert.equal(page.data.pendingShare.entryId, second);
+  chooseCard(page, 'accept');
+  chooseCard(page, 'accept', second);
+  page.onShow();
+  assert.equal(page.data.pendingShare, null);
+  assert.equal(page.data.lastResult.interval, 7.2);
+  assert.equal(page.data.lastResult.totalFrames, 375);
+  assert.equal(storage.get('calculationHistory').length, history.length + 1);
+  assert.equal(wx.request.mock.callCount(), 0);
+  const opens = events.filter(e => e.event === 'shared_plan_open');
+  assert.equal(opens.length, 1);
+  assert.equal(opens[0].entryId, second);
+  assert.equal(opens[0].payload.shareBatch, 'share_demo_card_2');
+  assert.ok(!events.some(e => e.event === 'plan_effective_use'));
+});
+
+test('D14 damaged warm cards supersede pending choices and a recreated page still waits for consent', t => {
+  const { app, loadPage, events } = launchApp(t);
+  app.onLaunch({ path: CHECKLIST });
+  loadPage(CHECKLIST).onShow();
+  resumeCard(app, warmCard);
+  const page = loadPage(INDEX, warmCard);
+  assert.equal(page.data.lastResult, null);
+  page.onShow();
+  chooseCard(page, 'reject');
+  page.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '10' } });
+  const nextCard = { ...warmCard, shareBatch: 'share_demo_card_2' };
+  resumeCard(app, nextCard);
+  page.onShow();
+  const first = page.data.pendingShare.entryId;
+  const toast = t.mock.method(wx, 'showToast');
+  for (const damage of [{ v: '2' }, { duration: '0.000001' }]) {
+    resumeCard(app, { ...nextCard, ...damage });
+    page.onShow();
+    assert.match(toast.mock.calls.at(-1).arguments[0].title, /路径无效/);
+    assert.equal(page.data.pendingShare, null);
+    chooseCard(page, 'accept', first);
+    assert.equal(page.data.duration, '10');
+    assert.equal(page.data.history.length, 0);
+  }
+  assert.equal(toast.mock.callCount(), 2);
+  assert.ok(!events.some(e => e.event === 'shared_plan_open'));
+  page.inputChange({ currentTarget: { id: 'finalDuration' }, detail: { value: '10' } });
+  page.calculate();
+  assert.equal(page.data.lastResult.interval, 2.4);
+});

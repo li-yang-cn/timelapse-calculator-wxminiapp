@@ -1,4 +1,12 @@
 <view class="container">
+    <view wx:if="{{pendingShare}}" class="share-choice">
+        <view class="share-choice-dialog">
+            <view class="manual-title">载入好友的拍摄方案？</view>
+            <view>每隔 {{pendingShare.interval}} 秒拍一张，共 {{pendingShare.totalFrames}} 张。载入后将替换当前表单。</view>
+            <button type="primary" bindtap="chooseSharedPlan" data-entry-id="{{pendingShare.entryId}}" data-action="accept">载入方案</button>
+            <button bindtap="chooseSharedPlan" data-entry-id="{{pendingShare.entryId}}" data-action="reject">保留当前编辑</button>
+        </view>
+    </view>
     <view class="page-heading">
         <image class="page-logo" src="/images/logo.png" mode="aspectFit"></image>
         <view class="title">延时摄影计算器</view>
