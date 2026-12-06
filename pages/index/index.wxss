@@ -1,10 +1,63 @@
 .functions {
     width: calc(100% - 32px);
-    margin: 12px 0;
-    padding: 12px;
+    margin-top: 16px;
+    padding: 14px;
     box-sizing: border-box;
     border: 1px solid #454545;
+    border-radius: 12px;
+    background-color: #292929;
+}
+
+.duration-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.duration-field label {
+    color: #eee;
+    font-size: 14px;
+    line-height: 20px;
+}
+
+.duration-control {
+    display: flex;
+    align-items: center;
+    min-height: 48px;
+    border: 1px solid #595959;
     border-radius: 8px;
+    background-color: #222;
+}
+
+.duration-control .input {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    height: 48px;
+    padding: 0 4px 0 10px;
+    box-sizing: border-box;
+    color: #fff;
+    font-size: 18px;
+    text-align: left;
+}
+
+.input-placeholder {
+    color: #a4a4a4;
+    font-size: 14px;
+}
+
+.duration-unit {
+    flex: none;
+    padding-right: 10px;
+    color: #c6c6c6;
+    font-size: 13px;
+}
+
+.duration-calculated {
+    display: block;
+    margin-top: 4px;
+    color: #a5e5d6;
+    font-size: 12px;
 }
 
 .manual-title {
@@ -21,18 +74,74 @@
 }
 
 .input-hint {
-    margin-top: 10px;
-    color: #f4d49b;
-    font-size: 14px;
+    margin-top: 8px;
+    color: #d0d0d0;
+    font-size: 13px;
     line-height: 1.5;
 }
 
-.advanced-toggle {
+.advanced-toggle,
+.presets-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     width: 100%;
+    min-height: 44px;
     margin: 0;
-    color: #dddddd;
-    background-color: #2d2d2d;
+    box-sizing: border-box;
+    text-align: left;
+    white-space: normal;
     font-size: 14px;
+    line-height: 1.4;
+}
+
+.advanced-toggle {
+    margin-top: 6px;
+    padding: 6px 0;
+    background-color: transparent;
+    color: #ddd;
+}
+
+.advanced-toggle::after,
+.presets-toggle::after,
+.calculator-actions button::after {
+    border: 0;
+}
+
+.disclosure-status {
+    position: relative;
+    min-width: 0;
+    padding-right: 16px;
+    color: #bdbdbd;
+    text-align: right;
+    font-size: 13px;
+}
+
+.disclosure-status::after {
+    position: absolute;
+    top: 50%;
+    right: 1px;
+    width: 6px;
+    height: 6px;
+    border-right: 1px solid #bdbdbd;
+    border-bottom: 1px solid #bdbdbd;
+    content: '';
+    transform: translateY(-70%) rotate(45deg);
+}
+
+.disclosure-expanded .disclosure-status::after {
+    transform: translateY(-25%) rotate(225deg);
+}
+
+.advanced-summary {
+    overflow-wrap: anywhere;
+}
+
+.calculator-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
 }
 
 .shooting-result {
@@ -106,13 +215,14 @@ button {
 }
 
 /* index.wxss */
-.container {
+.calculator-home {
     display: flex;
     flex-direction: column;
+    align-items: center;
     width: 100%;
-    height: auto;
-    padding: 56px 0 16px;
-    padding-top: calc(44px + env(safe-area-inset-top));
+    padding: 60px 0 0;
+    padding-top: max(60px, calc(44px + env(safe-area-inset-top)));
+    box-sizing: border-box;
 }
 
 .page-heading {
@@ -136,19 +246,22 @@ button {
 
 .presets {
     width: calc(100% - 32px);
-    margin-top: 16px;
+    margin-top: 8px;
 }
 
-.presets-title {
-    margin-bottom: 8px;
-    color: #dddddd;
-    font-size: 14px;
+.presets-toggle {
+    padding: 0 12px;
+    border: 1px solid #454545;
+    border-radius: 8px;
+    background-color: transparent;
+    color: #ddd;
 }
 
 .scene-options {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
+    margin-top: 6px;
 }
 
 .scene-option {
@@ -324,8 +437,6 @@ button {
     flex-direction: column;
 }
 
-.calc-button,
-.reset-button,
 .copy-button,
 .use-plan-button,
 .clear-button {
@@ -337,6 +448,26 @@ button {
     line-height: 40px;
     box-sizing: border-box;
     white-space: nowrap;
+}
+
+.calculator-actions button {
+    min-height: 46px;
+    margin: 0;
+    padding: 0 14px;
+    box-sizing: border-box;
+    border-radius: 8px;
+    line-height: 46px;
+}
+
+.calc-button {
+    flex: 1;
+    background-color: #a5e5d6;
+    color: #183a31;
+    font-weight: 600;
+}
+
+.reset-button {
+    flex: 0 0 64px;
 }
 
 .result-actions button {

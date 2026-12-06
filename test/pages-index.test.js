@@ -390,10 +390,11 @@ test('D07 compact scene options calculate all six scenes and show the selected r
   assert.equal(app.pages[0], 'pages/index/index');
   const template = fs.readFileSync(path.join(__dirname, '../pages/index/index.wxml'), 'utf8');
   assert.match(template, /wx:for="{{presets}}" wx:key="sceneKey"/);
-  assert.match(template, /wx:if="{{index === 3}}"[^>]+bindtap="toggleMoreScenes"/);
-  assert.match(template, /wx:if="{{moreScenesExpanded \|\| 3 > index}}"/);
+  assert.match(template, /bindtap="toggleMoreScenes"/);
+  assert.match(template, /wx:if="{{moreScenesExpanded}}" class="scene-options"/);
   assert.match(template, /bindtap="applyPreset" data-index="{{index}}"/);
-  const options = template.slice(template.indexOf('class="scene-options"'), template.indexOf('class="functions"'));
+  assert.ok(template.indexOf('bindtap="calculate"') < template.indexOf('bindtap="toggleMoreScenes"'));
+  const options = template.slice(template.indexOf('class="scene-options"'), template.indexOf('class="conflict-panel"'));
   assert.ok(options.includes('{{item.name}}'));
   assert.doesNotMatch(options, /item\.(note|duration|finalDuration|frameRate|intervalRange)/);
   const result = template.slice(template.indexOf('class="shooting-result"'), template.indexOf('class="risk-panel"'));
@@ -416,10 +417,8 @@ test('D07 compact scene options calculate all six scenes and show the selected r
   assert.equal(page.data.moreScenesExpanded, false);
 
   expected.forEach(([sceneKey, name, interval, totalFrames], index) => {
-    if (index === 3) {
-      page.toggleMoreScenes();
-      assert.equal(page.data.moreScenesExpanded, true);
-    }
+    page.toggleMoreScenes();
+    assert.equal(page.data.moreScenesExpanded, true);
     const preset = page.data.presets[index];
     assert.equal(preset.name, name);
     assert.equal(preset.sceneKey, sceneKey);
@@ -428,6 +427,7 @@ test('D07 compact scene options calculate all six scenes and show the selected r
 
     page.applyPreset({ currentTarget: { dataset: { index } } });
     assert.equal(page.data.selectedPresetIndex, index);
+    assert.equal(page.data.moreScenesExpanded, false);
     assert.equal(page.data.duration, preset.duration.toFixed(2));
     assert.equal(page.data.finalDuration, preset.finalDuration.toFixed(2));
     assert.equal(page.data.frameRate, preset.frameRate);
@@ -435,8 +435,6 @@ test('D07 compact scene options calculate all six scenes and show the selected r
     assert.equal(page.data.totalFrames, totalFrames);
   });
 
-  page.toggleMoreScenes();
-  assert.equal(page.data.moreScenesExpanded, false);
   assert.equal(page.data.selectedPreset.sceneKey, 'plants');
   assert.equal(page._storage.calculationHistory.length, expected.length);
 });
@@ -465,7 +463,8 @@ test('D07 card selection clears when the user edits inputs, restores history or 
 test('D08 homepage guides two manual inputs and recalculates from the same inputs', () => {
   const template = fs.readFileSync(path.join(__dirname, '../pages/index/index.wxml'), 'utf8');
   const [basic, advanced] = template.split('<block wx:if="{{advancedExpanded}}">');
-  assert.match(basic, /手动计算/);
+  assert.match(basic, /for="duration">拍摄时长/);
+  assert.match(basic, /for="finalDuration">成片时长/);
   assert.match(basic, /id="duration"[^>]*bindinput="inputChange"/);
   assert.match(basic, /id="finalDuration"[^>]*bindinput="inputChange"/);
   assert.match(basic, /bindtap="toggleAdvanced"/);

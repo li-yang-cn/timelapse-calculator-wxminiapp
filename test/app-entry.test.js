@@ -597,7 +597,8 @@ test('D13 trial cold launch links serialized share intent, open and explicit use
   receiver.app.onShow(options);
   const opened = receiver.loadPage(options.path, query);
   opened.onShow();
-  assert.equal(opened.data.moreScenesExpanded, true);
+  assert.equal(opened.data.moreScenesExpanded, false);
+  assert.equal(opened.data.selectedPreset.sceneKey, 'traffic');
   assert.deepEqual(receiver.events.map(e => e.event),
     ['entry_open', 'calculate_success', 'shared_plan_open', 'page_view']);
   const received = receiver.events[2];

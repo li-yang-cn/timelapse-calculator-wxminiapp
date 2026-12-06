@@ -351,8 +351,11 @@ Page({
             frameRateIndex: this.getFrameRateIndex(frameRate),
             interval: interval.toFixed(2),
             totalFrames,
-            ...(snapshot && presetIndex >= 3 ? { moreScenesExpanded: true } : {}),
-            ...(preset || snapshot ? { selectedPresetIndex: presetIndex, selectedPreset: preset || null } : {}),
+            ...(preset || snapshot ? {
+                moreScenesExpanded: false,
+                selectedPresetIndex: presetIndex,
+                selectedPreset: preset || null
+            } : {}),
             conflict: null,
             riskAcknowledged: false,
             lastResult: resultRecord,

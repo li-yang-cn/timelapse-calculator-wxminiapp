@@ -1,4 +1,4 @@
-<view class="container">
+<view class="calculator-home">
     <view wx:if="{{pendingShare}}" class="share-choice">
         <view class="share-choice-dialog">
             <view class="manual-title">载入好友的拍摄方案？</view>
@@ -11,50 +11,40 @@
         <image class="page-logo" src="/images/logo.png" mode="aspectFit"></image>
         <view class="title">延时摄影计算器</view>
     </view>
-    <view class="presets">
-        <view class="presets-title">场景预设</view>
-        <view class="scene-options">
-            <block wx:for="{{presets}}" wx:key="sceneKey">
-                <button wx:if="{{index === 3}}" bindtap="toggleMoreScenes"
-                    class="scene-option {{selectedPresetIndex >= 3 && !moreScenesExpanded ? 'scene-option-active' : ''}}"
-                    aria-label="{{moreScenesExpanded ? '收起其他场景' : '更多场景'}}" aria-expanded="{{moreScenesExpanded}}">
-                    {{moreScenesExpanded ? '收起' : '更多'}}
-                </button>
-                <button wx:if="{{moreScenesExpanded || 3 > index}}"
-                    class="scene-option {{selectedPresetIndex === index ? 'scene-option-active' : ''}}"
-                    aria-pressed="{{selectedPresetIndex === index}}"
-                    hover-class="scene-option-pressed" bindtap="applyPreset" data-index="{{index}}">
-                    {{item.name}}
-                </button>
-            </block>
-        </view>
-    </view>
     <view class="functions">
-        <view class="manual-title">手动计算</view>
-        <view wx:if="{{advancedExpanded}}" class="manual-tip">拍摄时长和拍摄间隔可一起填写，也可任选一项，搭配成片时长或总张数。</view>
-        <view class="row {{calculatedFields.duration ? 'calculated-row' : ''}}">
-            <view class="icon">⏰</view>
-            <view class="label">拍摄时长</view>
-            <view class="field-tag {{calculatedFields.duration ? '' : 'field-tag-hidden'}}">自动</view>
-            <input class="input" id="duration" type="digit" placeholder="{{advancedExpanded ? '留空自动算' : '如 10'}}" value="{{duration}}" bindinput="inputChange" />
-            <view class="unit">分</view>
+        <view class="duration-fields">
+            <view class="duration-field">
+                <label for="duration">拍摄时长</label>
+                <view class="duration-control {{calculatedFields.duration ? 'calculated-row' : ''}}">
+                    <input class="input" id="duration" type="digit" placeholder="{{advancedExpanded ? '可留空' : '如 60'}}"
+                        placeholder-class="input-placeholder" value="{{duration}}" bindinput="inputChange" />
+                    <text class="duration-unit">分钟</text>
+                </view>
+                <text wx:if="{{calculatedFields.duration}}" class="duration-calculated">自动计算</text>
+            </view>
+            <view class="duration-field">
+                <label for="finalDuration">成片时长</label>
+                <view class="duration-control {{calculatedFields.finalDuration ? 'calculated-row' : ''}}">
+                    <input class="input" id="finalDuration" type="digit" placeholder="{{advancedExpanded ? '可留空' : '如 10'}}"
+                        placeholder-class="input-placeholder" value="{{finalDuration}}" bindinput="inputChange" />
+                    <text class="duration-unit">秒</text>
+                </view>
+                <text wx:if="{{calculatedFields.finalDuration}}" class="duration-calculated">自动计算</text>
+            </view>
         </view>
-        <view class="row {{calculatedFields.finalDuration ? 'calculated-row' : ''}}">
-            <view class="icon">🎬</view>
-            <view class="label">成片时长</view>
-            <view class="field-tag {{calculatedFields.finalDuration ? '' : 'field-tag-hidden'}}">自动</view>
-            <input class="input" id="finalDuration" type="digit" placeholder="{{advancedExpanded ? '留空自动算' : '如 10'}}" value="{{finalDuration}}" bindinput="inputChange" />
-            <view class="unit">秒</view>
-        </view>
-        <button class="advanced-toggle" bindtap="toggleAdvanced">
-            {{advancedExpanded ? '收起高级参数' : '展开高级参数'}}
+        <button class="advanced-toggle {{advancedExpanded ? 'disclosure-expanded' : ''}}"
+            aria-expanded="{{advancedExpanded}}" bindtap="toggleAdvanced">
+            <text>高级参数</text>
+            <view class="disclosure-status advanced-summary">
+                <block wx:if="{{!advancedExpanded}}">
+                    <text>{{frameRate}} fps</text>
+                    <text wx:if="{{!calculatedFields.interval ? interval : false}}"> · {{interval}} 秒间隔</text>
+                    <text wx:if="{{!calculatedFields.totalFrames ? totalFrames : false}}"> · {{totalFrames}} 张</text>
+                </block>
+            </view>
         </button>
-        <view wx:if="{{!advancedExpanded}}" class="manual-tip">
-            <text>{{frameRate}} fps</text>
-            <text wx:if="{{!calculatedFields.interval ? interval : false}}"> · 输入间隔 {{interval}} 秒</text>
-            <text wx:if="{{!calculatedFields.totalFrames ? totalFrames : false}}"> · 输入张数 {{totalFrames}} 张</text>
-        </view>
         <block wx:if="{{advancedExpanded}}">
+            <view class="manual-tip">拍摄时长和拍摄间隔可一起填写，也可任选一项，搭配成片时长或总张数。</view>
             <view class="row">
                 <view class="icon">🎞️</view>
                 <view class="label">帧速率</view>
@@ -78,11 +68,26 @@
                 <view class="unit">张</view>
             </view>
         </block>
+        <view class="calculator-actions">
+            <button class="calc-button" bindtap="calculate">{{isCalculated ? '重新计算' : '计算'}}</button>
+            <button class="reset-button" bindtap="reset" wx:if="{{showResetButton}}">重置</button>
+        </view>
         <view wx:if="{{inputHint}}" class="input-hint">{{inputHint}}</view>
     </view>
-    <view class="buttons">
-        <button class="calc-button" bindtap="calculate">{{isCalculated ? '重新计算' : '计算'}}</button>
-        <button class="reset-button" bindtap="reset" wx:if="{{showResetButton}}">重置</button>
+    <view class="presets">
+        <button class="presets-toggle {{moreScenesExpanded ? 'disclosure-expanded' : ''}}"
+            aria-expanded="{{moreScenesExpanded}}" bindtap="toggleMoreScenes">
+            <text>场景预设</text>
+            <text class="disclosure-status presets-status">{{moreScenesExpanded ? '收起' : (selectedPreset ? selectedPreset.name + ' · 更换' : '选择场景')}}</text>
+        </button>
+        <view wx:if="{{moreScenesExpanded}}" class="scene-options">
+            <button wx:for="{{presets}}" wx:key="sceneKey"
+                class="scene-option {{selectedPresetIndex === index ? 'scene-option-active' : ''}}"
+                aria-pressed="{{selectedPresetIndex === index}}"
+                hover-class="scene-option-pressed" bindtap="applyPreset" data-index="{{index}}">
+                {{item.name}}
+            </button>
+        </view>
     </view>
     <view class="conflict-panel" wx:if="{{conflict}}">
         <view class="risk-title">参数冲突 · {{conflict.message}}</view>
@@ -96,13 +101,13 @@
     <view class="shooting-result" wx:if="{{lastResult}}">
         <view class="result-summary">每隔 <text>{{interval}} 秒</text>拍一张，共 <text>{{totalFrames}} 张</text></view>
         <view wx:if="{{lastResult.interval % 1 !== 0}}" class="result-note">若设备不支持该小数间隔，可在高级参数中填写设备支持的间隔后重算。</view>
-        <view wx:if="{{selectedPreset}}" class="result-note scene-reference">
-            <view>{{selectedPreset.name}}参考 · {{selectedPreset.note}}</view>
-            <view>拍 {{selectedPreset.duration}} 分 · 成片 {{selectedPreset.finalDuration}} 秒 · {{selectedPreset.frameRate}} fps · 间隔 {{selectedPreset.intervalRange}}</view>
-        </view>
         <view class="result-actions">
             <button class="use-plan-button" bindtap="usePlan">使用方案</button>
             <button class="copy-button" bindtap="copyResult">复制结果</button>
+        </view>
+        <view wx:if="{{selectedPreset}}" class="result-note scene-reference">
+            <view>{{selectedPreset.name}}参考 · {{selectedPreset.note}}</view>
+            <view>拍 {{selectedPreset.duration}} 分 · 成片 {{selectedPreset.finalDuration}} 秒 · {{selectedPreset.frameRate}} fps · 间隔 {{selectedPreset.intervalRange}}</view>
         </view>
     </view>
     <view class="risk-panel" wx:if="{{riskWarnings.length}}">
