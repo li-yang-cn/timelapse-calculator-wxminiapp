@@ -293,6 +293,21 @@ Page({
         });
     },
 
+    revealPresetResult() {
+        if (typeof wx.createSelectorQuery !== 'function' || typeof wx.pageScrollTo !== 'function' ||
+            typeof wx.getWindowInfo !== 'function') return;
+        const result = this.data.lastResult;
+        const selector = '#calculation-result';
+        wx.createSelectorQuery().in(this).select(selector).boundingClientRect(rect => {
+            if (this.pageHidden || this.data.lastResult !== result || !rect) return;
+            const { statusBarHeight = 0, windowHeight } = wx.getWindowInfo();
+            const topInset = statusBarHeight + 44;
+            if (rect.top < topInset || rect.bottom > windowHeight) {
+                wx.pageScrollTo({ selector, offsetTop: -topInset, duration: 200 });
+            }
+        }).exec();
+    },
+
     calculate() {
         const providedFields = this.getCurrentProvidedFields();
         const parsed = this.getParsedInputs(providedFields);
@@ -364,7 +379,10 @@ Page({
             calculatedFields,
             isCalculated: true,
             showResetButton: true
-        }, () => this.observeRiskPanel());
+        }, () => {
+            this.observeRiskPanel();
+            if (preset && !snapshot) this.revealPresetResult();
+        });
         this.resetUserInputs();
         this.track('calculate_success', {
             source: snapshot ? snapshot.source : (preset ? 'preset' : 'manual'),

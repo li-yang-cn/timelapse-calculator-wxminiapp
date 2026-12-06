@@ -20,7 +20,8 @@
     line-height: 20px;
 }
 
-.duration-control {
+.duration-control,
+.advanced-control {
     display: flex;
     align-items: center;
     min-height: 48px;
@@ -29,7 +30,8 @@
     background-color: #222;
 }
 
-.duration-control .input {
+.duration-control .input,
+.advanced-control .input {
     flex: 1;
     min-width: 0;
     width: auto;
@@ -293,62 +295,63 @@ button {
     margin-top: 8px;
 }
 
-.row {
-    display: flex;
+.advanced-row {
+    display: grid;
+    grid-template-columns: 68px minmax(0, 1fr) 28px;
     align-items: center;
-    margin: 10px 0;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.advanced-label {
+    margin: 0;
+    color: #eee;
+    font-size: 14px;
+    white-space: nowrap;
+}
+
+.advanced-control {
+    min-width: 0;
+    min-height: 44px;
+}
+
+.advanced-control .input {
+    height: 44px;
+    font-size: 16px;
+}
+
+.advanced-value {
+    flex: 1;
+    padding-left: 10px;
+    color: #fff;
+    font-size: 16px;
+}
+
+.advanced-unit {
+    flex: none;
+    padding-right: 10px;
+    color: #c6c6c6;
+    font-size: 13px;
+}
+
+.advanced-picker .disclosure-status {
+    margin-right: 10px;
+}
+
+.calculated-row .input,
+.advanced-calculated {
+    color: #a5e5d6;
+}
+
+.advanced-calculated {
+    font-size: 12px;
+    text-align: right;
 }
 
 .buttons {
     display: flex;
     justify-content: center;
     padding: 0 12px;
-}
-
-.icon {
-    flex: 1;
-    text-align: left;
-    /* 确保图标左对齐 */
-}
-
-.label {
-    flex: 10 2 10%;
-    text-align: left;
-    /* 确保标签左对齐 */
-}
-
-.field-tag {
-    min-width: 34px;
-    margin-right: 6px;
-    padding: 2px 4px;
-    border-radius: 4px;
-    background-color: #eeeeee;
-    color: #666666;
-    font-size: 11px;
-    line-height: 16px;
-    text-align: center;
-}
-
-.field-tag-hidden {
-    visibility: hidden;
-}
-
-.calculated-row .input,
-.calculated-row .picker {
-    color: #666666;
-}
-
-.input,
-.picker {
-    flex: 8 5 20%;
-    text-align: right;
-    /* 输入框和选择器内容左对齐 */
-}
-
-.unit {
-    flex: 1;
-    text-align: left;
-    /* 单位左对齐 */
 }
 
 .conflict-choice {
@@ -484,17 +487,27 @@ button {
 }
 
 .share-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: calc(100% - 32px);
     margin-top: 10px;
 }
 
-.share-image-button {
-    width: 116px;
-    height: 40px;
+.share-actions button {
+    width: 100%;
+    min-height: 44px;
     margin: 0;
-    padding: 0 12px;
-    font-size: 15px;
-    line-height: 40px;
+    padding: 8px 6px;
     box-sizing: border-box;
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 1.4;
+    white-space: normal;
+}
+
+.share-actions button::after {
+    border: 0;
 }
 
 .share-canvas {

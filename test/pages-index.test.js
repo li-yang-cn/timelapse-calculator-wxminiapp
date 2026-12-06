@@ -393,8 +393,10 @@ test('D07 compact scene options calculate all six scenes and show the selected r
   assert.match(template, /bindtap="toggleMoreScenes"/);
   assert.match(template, /wx:if="{{moreScenesExpanded}}" class="scene-options"/);
   assert.match(template, /bindtap="applyPreset" data-index="{{index}}"/);
-  assert.ok(template.indexOf('bindtap="calculate"') < template.indexOf('bindtap="toggleMoreScenes"'));
-  const options = template.slice(template.indexOf('class="scene-options"'), template.indexOf('class="conflict-panel"'));
+  const resultStart = template.indexOf('class="shooting-result"');
+  const sceneStart = template.indexOf('bindtap="toggleMoreScenes"');
+  assert.ok(template.indexOf('bindtap="calculate"') < resultStart && resultStart < sceneStart);
+  const options = template.slice(template.indexOf('class="scene-options"'), template.indexOf('class="history"'));
   assert.ok(options.includes('{{item.name}}'));
   assert.doesNotMatch(options, /item\.(note|duration|finalDuration|frameRate|intervalRange)/);
   const result = template.slice(template.indexOf('class="shooting-result"'), template.indexOf('class="risk-panel"'));
@@ -437,6 +439,44 @@ test('D07 compact scene options calculate all six scenes and show the selected r
 
   assert.equal(page.data.selectedPreset.sceneKey, 'plants');
   assert.equal(page._storage.calculationHistory.length, expected.length);
+});
+
+test('selecting a scene only scrolls to the result if its summary is outside the visible area', () => {
+  const page = loadIndexPage();
+  const scrolls = [];
+  let reportBounds;
+  const query = {
+    in(instance) {
+      assert.equal(instance, page);
+      return this;
+    },
+    select(selector) {
+      assert.equal(selector, '#calculation-result');
+      return this;
+    },
+    boundingClientRect(callback) {
+      reportBounds = callback;
+      return this;
+    },
+    exec() {}
+  };
+  wx.createSelectorQuery = () => query;
+  wx.getWindowInfo = () => ({ statusBarHeight: 20, windowHeight: 568 });
+  wx.pageScrollTo = options => scrolls.push(options);
+  const apply = () => page.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+
+  apply();
+  reportBounds({ top: 210, bottom: 240 });
+  assert.deepEqual(scrolls, []);
+
+  apply();
+  reportBounds({ top: -70, bottom: -40 });
+  assert.deepEqual(scrolls, [{ selector: '#calculation-result', offsetTop: -64, duration: 200 }]);
+
+  apply();
+  page.reset();
+  reportBounds({ top: 600, bottom: 630 });
+  assert.equal(scrolls.length, 1);
 });
 
 test('D07 card selection clears when the user edits inputs, restores history or resets', () => {

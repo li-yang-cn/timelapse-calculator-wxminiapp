@@ -45,27 +45,33 @@
         </button>
         <block wx:if="{{advancedExpanded}}">
             <view class="manual-tip">拍摄时长和拍摄间隔可一起填写，也可任选一项，搭配成片时长或总张数。</view>
-            <view class="row">
-                <view class="icon">🎞️</view>
-                <view class="label">帧速率</view>
-                <picker mode="selector" id="frameRate" bindchange="pickerChange" value="{{frameRateIndex}}" range="{{frameRates}}">
-                    <view class="picker">{{frameRate}}</view>
+            <view class="advanced-row">
+                <text class="advanced-label">帧速率</text>
+                <picker class="advanced-picker" mode="selector" id="frameRate" bindchange="pickerChange"
+                    value="{{frameRateIndex}}" range="{{frameRates}}" aria-label="帧速率">
+                    <view class="advanced-control">
+                        <text class="advanced-value">{{frameRate}}</text>
+                        <text class="disclosure-status">fps</text>
+                    </view>
                 </picker>
-                <view class="unit">fps</view>
             </view>
-            <view class="row {{calculatedFields.interval ? 'calculated-row' : ''}}">
-                <view class="icon">🕙</view>
-                <view class="label">拍摄间隔</view>
-                <view class="field-tag {{calculatedFields.interval ? '' : 'field-tag-hidden'}}">自动</view>
-                <input class="input" id="interval" type="digit" placeholder="留空自动算" value="{{interval}}" bindinput="inputChange" />
-                <view class="unit">秒</view>
+            <view class="advanced-row">
+                <label class="advanced-label" for="interval">拍摄间隔</label>
+                <view class="advanced-control {{calculatedFields.interval ? 'calculated-row' : ''}}">
+                    <input class="input" id="interval" type="digit" placeholder="可留空" placeholder-class="input-placeholder"
+                        value="{{interval}}" bindinput="inputChange" />
+                    <text class="advanced-unit">秒</text>
+                </view>
+                <text wx:if="{{calculatedFields.interval}}" class="advanced-calculated">自动</text>
             </view>
-            <view class="row {{calculatedFields.totalFrames ? 'calculated-row' : ''}}">
-                <view class="icon">📃</view>
-                <view class="label">总张数</view>
-                <view class="field-tag {{calculatedFields.totalFrames ? '' : 'field-tag-hidden'}}">自动</view>
-                <input class="input" id="totalFrames" type="number" placeholder="留空自动算" value="{{totalFrames}}" bindinput="inputChange" />
-                <view class="unit">张</view>
+            <view class="advanced-row">
+                <label class="advanced-label" for="totalFrames">总张数</label>
+                <view class="advanced-control {{calculatedFields.totalFrames ? 'calculated-row' : ''}}">
+                    <input class="input" id="totalFrames" type="number" placeholder="可留空" placeholder-class="input-placeholder"
+                        value="{{totalFrames}}" bindinput="inputChange" />
+                    <text class="advanced-unit">张</text>
+                </view>
+                <text wx:if="{{calculatedFields.totalFrames}}" class="advanced-calculated">自动</text>
             </view>
         </block>
         <view class="calculator-actions">
@@ -73,21 +79,6 @@
             <button class="reset-button" bindtap="reset" wx:if="{{showResetButton}}">重置</button>
         </view>
         <view wx:if="{{inputHint}}" class="input-hint">{{inputHint}}</view>
-    </view>
-    <view class="presets">
-        <button class="presets-toggle {{moreScenesExpanded ? 'disclosure-expanded' : ''}}"
-            aria-expanded="{{moreScenesExpanded}}" bindtap="toggleMoreScenes">
-            <text>场景预设</text>
-            <text class="disclosure-status presets-status">{{moreScenesExpanded ? '收起' : (selectedPreset ? selectedPreset.name + ' · 更换' : '选择场景')}}</text>
-        </button>
-        <view wx:if="{{moreScenesExpanded}}" class="scene-options">
-            <button wx:for="{{presets}}" wx:key="sceneKey"
-                class="scene-option {{selectedPresetIndex === index ? 'scene-option-active' : ''}}"
-                aria-pressed="{{selectedPresetIndex === index}}"
-                hover-class="scene-option-pressed" bindtap="applyPreset" data-index="{{index}}">
-                {{item.name}}
-            </button>
-        </view>
     </view>
     <view class="conflict-panel" wx:if="{{conflict}}">
         <view class="risk-title">参数冲突 · {{conflict.message}}</view>
@@ -99,7 +90,7 @@
         <button bindtap="cancelConflict">取消，保留输入</button>
     </view>
     <view class="shooting-result" wx:if="{{lastResult}}">
-        <view class="result-summary">每隔 <text>{{interval}} 秒</text>拍一张，共 <text>{{totalFrames}} 张</text></view>
+        <view class="result-summary" id="calculation-result">每隔 <text>{{interval}} 秒</text>拍一张，共 <text>{{totalFrames}} 张</text></view>
         <view wx:if="{{lastResult.interval % 1 !== 0}}" class="result-note">若设备不支持该小数间隔，可在高级参数中填写设备支持的间隔后重算。</view>
         <view class="result-actions">
             <button class="use-plan-button" bindtap="usePlan">使用方案</button>
@@ -118,11 +109,26 @@
         <button wx:if="{{!riskAcknowledged}}" bindtap="acknowledgeRisks">已了解拍摄提醒</button>
         <view wx:else class="risk-item">已确认提醒</view>
     </view>
-    <view class="buttons share-actions" wx:if="{{lastResult}}">
+    <view class="share-actions" wx:if="{{lastResult}}">
         <button open-type="share">分享给好友</button>
-        <button class="share-image-button" loading="{{shareImageGenerating}}" disabled="{{shareImageGenerating}}" bindtap="openShareImageActions">
+        <button loading="{{shareImageGenerating}}" disabled="{{shareImageGenerating}}" bindtap="openShareImageActions">
             {{shareImageGenerating ? '生成中' : '生成拍摄海报'}}
         </button>
+    </view>
+    <view class="presets">
+        <button class="presets-toggle {{moreScenesExpanded ? 'disclosure-expanded' : ''}}"
+            aria-expanded="{{moreScenesExpanded}}" bindtap="toggleMoreScenes">
+            <text>场景预设</text>
+            <text class="disclosure-status presets-status">{{moreScenesExpanded ? '收起' : (selectedPreset ? selectedPreset.name + ' · 更换' : '选择场景')}}</text>
+        </button>
+        <view wx:if="{{moreScenesExpanded}}" class="scene-options">
+            <button wx:for="{{presets}}" wx:key="sceneKey"
+                class="scene-option {{selectedPresetIndex === index ? 'scene-option-active' : ''}}"
+                aria-pressed="{{selectedPresetIndex === index}}"
+                hover-class="scene-option-pressed" bindtap="applyPreset" data-index="{{index}}">
+                {{item.name}}
+            </button>
+        </view>
     </view>
 </view>
 <view class="history">
