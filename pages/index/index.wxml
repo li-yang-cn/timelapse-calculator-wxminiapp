@@ -12,26 +12,22 @@
         <view class="title">延时摄影计算器</view>
     </view>
     <view class="presets">
-        <view class="presets-title">选择场景生成方案</view>
-        <block wx:for="{{presets}}" wx:key="sceneKey">
-            <button wx:if="{{index === 3}}" class="more-scenes" bindtap="toggleMoreScenes">
-                {{moreScenesExpanded ? '收起其他场景' : '更多场景（车流、人群、植物）'}}
-            </button>
-            <button wx:if="{{moreScenesExpanded || 3 > index}}"
-                class="scene-card {{selectedPresetIndex === index ? 'scene-card-active' : ''}}"
-                hover-class="scene-card-pressed" bindtap="applyPreset" data-index="{{index}}">
-                <text class="scene-emoji">{{item.emoji}}</text>
-                <view class="scene-details">
-                    <view class="scene-heading">
-                        <text class="scene-name">{{item.name}}</text>
-                        <text wx:if="{{selectedPresetIndex === index}}" class="scene-selected">已选</text>
-                    </view>
-                    <view class="scene-note">{{item.note}}</view>
-                    <view class="scene-reference">参考：拍 {{item.duration}} 分 · 成片 {{item.finalDuration}} 秒 · {{item.frameRate}} fps</view>
-                    <view class="scene-reference">参考间隔 {{item.intervalRange}}</view>
-                </view>
-            </button>
-        </block>
+        <view class="presets-title">场景预设</view>
+        <view class="scene-options">
+            <block wx:for="{{presets}}" wx:key="sceneKey">
+                <button wx:if="{{index === 3}}" bindtap="toggleMoreScenes"
+                    class="scene-option {{selectedPresetIndex >= 3 && !moreScenesExpanded ? 'scene-option-active' : ''}}"
+                    aria-label="{{moreScenesExpanded ? '收起其他场景' : '更多场景'}}" aria-expanded="{{moreScenesExpanded}}">
+                    {{moreScenesExpanded ? '收起' : '更多'}}
+                </button>
+                <button wx:if="{{moreScenesExpanded || 3 > index}}"
+                    class="scene-option {{selectedPresetIndex === index ? 'scene-option-active' : ''}}"
+                    aria-pressed="{{selectedPresetIndex === index}}"
+                    hover-class="scene-option-pressed" bindtap="applyPreset" data-index="{{index}}">
+                    {{item.name}}
+                </button>
+            </block>
+        </view>
     </view>
     <view class="functions">
         <view class="manual-title">手动计算</view>
@@ -100,6 +96,10 @@
     <view class="shooting-result" wx:if="{{lastResult}}">
         <view class="result-summary">每隔 <text>{{interval}} 秒</text>拍一张，共 <text>{{totalFrames}} 张</text></view>
         <view wx:if="{{lastResult.interval % 1 !== 0}}" class="result-note">若设备不支持该小数间隔，可在高级参数中填写设备支持的间隔后重算。</view>
+        <view wx:if="{{selectedPreset}}" class="result-note scene-reference">
+            <view>{{selectedPreset.name}}参考 · {{selectedPreset.note}}</view>
+            <view>拍 {{selectedPreset.duration}} 分 · 成片 {{selectedPreset.finalDuration}} 秒 · {{selectedPreset.frameRate}} fps · 间隔 {{selectedPreset.intervalRange}}</view>
+        </view>
         <view class="result-actions">
             <button class="use-plan-button" bindtap="usePlan">使用方案</button>
             <button class="copy-button" bindtap="copyResult">复制结果</button>

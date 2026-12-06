@@ -385,7 +385,7 @@ test('preset calculation emits one consolidated success event', () => {
   assert.deepEqual(events[0].payload.riskWarningTypes, ['long_duration']);
 });
 
-test('D07 calculator cards expose reference parameters and calculate all six scenes', () => {
+test('D07 compact scene options calculate all six scenes and show the selected reference with the result', () => {
   const app = require('../app.json');
   assert.equal(app.pages[0], 'pages/index/index');
   const template = fs.readFileSync(path.join(__dirname, '../pages/index/index.wxml'), 'utf8');
@@ -393,8 +393,13 @@ test('D07 calculator cards expose reference parameters and calculate all six sce
   assert.match(template, /wx:if="{{index === 3}}"[^>]+bindtap="toggleMoreScenes"/);
   assert.match(template, /wx:if="{{moreScenesExpanded \|\| 3 > index}}"/);
   assert.match(template, /bindtap="applyPreset" data-index="{{index}}"/);
+  const options = template.slice(template.indexOf('class="scene-options"'), template.indexOf('class="functions"'));
+  assert.ok(options.includes('{{item.name}}'));
+  assert.doesNotMatch(options, /item\.(note|duration|finalDuration|frameRate|intervalRange)/);
+  const result = template.slice(template.indexOf('class="shooting-result"'), template.indexOf('class="risk-panel"'));
+  assert.match(result, /wx:if="{{selectedPreset}}" class="result-note scene-reference"/);
   for (const field of ['name', 'note', 'duration', 'finalDuration', 'frameRate', 'intervalRange']) {
-    assert.ok(template.includes(`{{item.${field}}}`), `missing card field: ${field}`);
+    assert.ok(result.includes(`{{selectedPreset.${field}}}`), `missing selected scene reference: ${field}`);
   }
 
   const page = loadIndexPage();

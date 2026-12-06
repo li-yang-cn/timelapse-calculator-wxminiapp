@@ -1,6 +1,6 @@
 .functions {
     width: calc(100% - 32px);
-    margin: 20px 0 16px;
+    margin: 12px 0;
     padding: 12px;
     box-sizing: border-box;
     border: 1px solid #454545;
@@ -110,6 +110,9 @@ button {
     display: flex;
     flex-direction: column;
     width: 100%;
+    height: auto;
+    padding: 56px 0 16px;
+    padding-top: calc(44px + env(safe-area-inset-top));
 }
 
 .page-heading {
@@ -142,82 +145,39 @@ button {
     font-size: 14px;
 }
 
-.scene-card,
-.more-scenes {
+.scene-options {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.scene-option {
     width: 100%;
-    margin: 0 0 6px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0 4px;
     box-sizing: border-box;
     border: 1px solid #454545;
     border-radius: 8px;
     background-color: #2d2d2d;
-    white-space: normal;
+    color: #dddddd;
+    font-size: 14px;
+    line-height: 42px;
 }
 
-.scene-card::after,
-.more-scenes::after {
+.scene-option::after {
     border: 0;
 }
 
-.scene-card {
-    display: flex;
-    align-items: flex-start;
-    padding: 7px 10px;
-    text-align: left;
-}
-
-.scene-card-active,
-.scene-card-pressed {
+.scene-option-active,
+.scene-option-pressed {
     border-color: #74cab6;
     background-color: #273a36;
-}
-
-.scene-emoji {
-    flex: 0 0 25px;
-    margin-right: 10px;
-    font-size: 19px;
-    line-height: 22px;
-}
-
-.scene-details {
-    flex: 1;
-    min-width: 0;
-}
-
-.scene-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    line-height: 21px;
-}
-
-.scene-name {
-    color: #ffffff;
-    font-size: 16px;
-    font-weight: 600;
-}
-
-.scene-selected {
     color: #a5e5d6;
-    font-size: 12px;
-}
-
-.scene-note {
-    color: #dddddd;
-    font-size: 13px;
-    line-height: 18px;
 }
 
 .scene-reference {
-    color: #bdbdbd;
-    font-size: 12px;
-    line-height: 16px;
-}
-
-.more-scenes {
-    padding: 9px 10px;
-    color: #dddddd;
-    font-size: 14px;
-    line-height: 24px;
+    margin-top: 8px;
 }
 
 .row {
