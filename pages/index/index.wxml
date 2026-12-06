@@ -116,7 +116,7 @@
     <view class="buttons share-actions" wx:if="{{lastResult}}">
         <button open-type="share">分享给好友</button>
         <button class="share-image-button" loading="{{shareImageGenerating}}" disabled="{{shareImageGenerating}}" bindtap="openShareImageActions">
-            {{shareImageGenerating ? '生成中' : '生成分享图'}}
+            {{shareImageGenerating ? '生成中' : '生成拍摄海报'}}
         </button>
     </view>
 </view>

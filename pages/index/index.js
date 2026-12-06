@@ -1,4 +1,5 @@
 var log = require('../../utils/logs/logs')
+const { APP_VERSION } = require('../../utils/util');
 const { trackPage, getEnvironment } = require('../../utils/events');
 const { createRuntimeId, isRuntimeId } = require('../../utils/entry');
 
@@ -878,8 +879,10 @@ Page({
     },
 
     getSharePosterModel(result) {
+        const preset = this.data.presets.find(item => item.sceneKey === result.sceneKey);
         return {
             title: '延时摄影拍摄方案',
+            scene: preset ? preset.name : '手动方案',
             rows: [{
                     label: '拍摄时长',
                     value: `${result.duration} 分钟`
@@ -930,7 +933,7 @@ Page({
                 stage: 'generate'
             });
             wx.showToast({
-                title: '分享图生成失败',
+                title: '海报生成失败，请重试',
                 icon: 'none'
             });
         });
@@ -985,6 +988,11 @@ Page({
     },
 
     saveGeneratedImage(filePath) {
+        if (typeof wx.saveImageToPhotosAlbum !== 'function') {
+            this.previewGeneratedImage(filePath);
+            wx.showToast({ title: '请长按图片保存', icon: 'none' });
+            return;
+        }
         wx.saveImageToPhotosAlbum({
             filePath,
             success: () => {
@@ -1009,8 +1017,9 @@ Page({
                     this.showAlbumPermissionGuide();
                     return;
                 }
+                this.previewGeneratedImage(filePath);
                 wx.showToast({
-                    title: '保存图片失败',
+                    title: '请长按图片保存',
                     icon: 'none'
                 });
             }
@@ -1112,7 +1121,7 @@ Page({
         context.fillText(poster.title, 20, 42);
         context.fillStyle = '#999999';
         context.font = '13px sans-serif';
-        context.fillText('保存这份方案，按参数开始拍摄', 20, 64);
+        context.fillText(`拍摄场景：${poster.scene}`, 20, 64);
 
         this.drawRoundedRect(context, 20, 84, 335, 224, 8, '#2d2d2d');
         poster.rows.forEach((row, index) => {
@@ -1143,10 +1152,10 @@ Page({
         context.drawImage(qrCodeImage, 34, 363, 100, 100);
         context.fillStyle = '#333333';
         context.font = '600 17px sans-serif';
-        context.fillText('扫码打开延时摄影计算器', 152, 399);
+        context.fillText('通用码 · 扫码打开计算器', 152, 399);
         context.fillStyle = '#777777';
         context.font = '13px sans-serif';
-        context.fillText('重新计算、保存历史与拍摄清单', 152, 424);
+        context.fillText('按图中参数填写即可重算', 152, 424);
         context.fillStyle = '#999999';
         context.font = '11px sans-serif';
         context.fillText(`延时摄影计算器 · v${APP_VERSION}`, 152, 450);
@@ -1165,8 +1174,8 @@ Page({
                 canvas: rendered.canvas,
                 x: 0,
                 y: 0,
-                width: rendered.width,
-                height: rendered.height,
+                width: rendered.canvas.width,
+                height: rendered.canvas.height,
                 destWidth: rendered.width * rendered.pixelRatio,
                 destHeight: rendered.height * rendered.pixelRatio,
                 fileType: 'png',

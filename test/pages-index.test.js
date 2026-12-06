@@ -968,3 +968,77 @@ test('D13 ordinary entries and damaged native cards leave a usable calculator', 
   assert.equal(ordinary._toastCalls.length, 0);
   assert.equal(ordinary.data.lastResult, null);
 });
+
+test('D15 sunset poster retries after generation failure and exports the entire canvas', async () => {
+  const template = fs.readFileSync(path.join(path.dirname(pagePath), 'index.wxml'), 'utf8');
+  assert.match(template, /bindtap="openShareImageActions"/);
+  const page = loadIndexPage();
+  page.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  const result = page.data.lastResult;
+
+  await page.openShareImageActions(); // Canvas unavailable on the first attempt.
+  assert.equal(page._toastCalls.at(-1).title, '海报生成失败，请重试');
+  assert.equal(page.data.lastResult, result);
+  assert.equal(page.data.shareImageGenerating, false);
+  assert.equal(page._actionSheetCalls.length, 0);
+
+  const labels = [];
+  const context = {
+    scale() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
+    quadraticCurveTo() {}, closePath() {}, fill() {}, stroke() {},
+    fillText(label) { labels.push(label); },
+    drawImage(image) { assert.equal(image.src, '/images/qr_code.jpg'); }
+  };
+  const canvas = {
+    getContext: () => context,
+    createImage() {
+      return {
+        get src() { return this.source; },
+        set src(value) { this.source = value; this.onload(); }
+      };
+    }
+  };
+  page.getShareCanvasNode = async () => ({ node: canvas });
+  wx.canvasToTempFilePath = options => {
+    assert.equal(options.canvas, canvas);
+    assert.deepEqual([options.width, options.height], [750, 1000]);
+    options.success({ tempFilePath: 'sunset.png' });
+  };
+  assert.equal(await page.openShareImageActions(), 'sunset.png');
+  for (const label of ['拍摄场景：日落', '90 分钟', '15 秒', '25 fps', '14.4 秒', '375 张',
+    '通用码 · 扫码打开计算器']) assert.ok(labels.includes(label), label);
+  assert.equal(page._actionSheetCalls.length, 1);
+  assert.equal(page.getSharePosterModel({ ...result, sceneKey: undefined }).scene, '手动方案');
+});
+
+test('D15 poster menu handles unavailable APIs, failed actions, denied permission and cancellation', async () => {
+  const page = loadIndexPage();
+  page.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  const filePath = 'sunset.png';
+  page.generateShareImage = async () => filePath;
+  await page.openShareImageActions();
+  const choose = tapIndex => page._actionSheetCalls[0].success({ tapIndex });
+  const previews = [];
+  wx.previewImage = options => previews.push(options.current);
+  delete wx.showShareImageMenu;
+  choose(0);
+  assert.equal(page._toastCalls.at(-1).title, '请长按图片分享');
+  choose(1);
+  assert.equal(page._toastCalls.at(-1).title, '请长按图片保存');
+
+  wx.showShareImageMenu = options => options.fail({ errMsg: 'share:fail' });
+  wx.saveImageToPhotosAlbum = options => options.fail({ errMsg: 'save:fail' });
+  choose(0);
+  choose(1);
+  assert.deepEqual(previews, Array(4).fill(filePath));
+  wx.saveImageToPhotosAlbum = options => options.fail({ errMsg: 'auth deny' });
+  choose(1);
+  assert.equal(page._modalCalls[0].title, '需要相册权限');
+  const toastCount = page._toastCalls.length;
+  wx.showShareImageMenu = wx.saveImageToPhotosAlbum = options => options.fail({ errMsg: 'cancel' });
+  choose(0);
+  choose(1);
+  assert.equal(previews.length, 4);
+  assert.equal(page._toastCalls.length, toastCount);
+  assert.equal(page._modalCalls.length, 1);
+});
