@@ -136,6 +136,134 @@ function python(source, file, input) {
     return result.stdout;
 }
 
+test('D16 attributes a 7-day mature receiver cohort from the read-only report CLI', (t) => {
+    const { write, database } = makeWorkspace(t);
+    const directory = path.dirname(database);
+    const monitor = path.join(directory, 'synthetic-monitor.sqlite');
+    const env = { ...process.env, GROWTH_IDENTITY_KEY: randomBytes(32).toString('hex') };
+    const reportEnv = { ...env };
+    delete reportEnv.GROWTH_IDENTITY_KEY;
+    const start = '2026-10-29';
+    const end = '2026-11-06';
+    const rows = [];
+    function add(day, clock, subject, event, plan, batch, environment = 'trial') {
+        const payload = { planId: `plan_demo_card_${plan}` };
+        if (event === 'plan_effective_use') payload.action = 'use_plan';
+        else payload.shareBatch = `share_demo_card_${batch}`;
+        const message = '[EVENT] ' + JSON.stringify({
+            event, payload, eventVersion: 1, environment,
+            eventId: `evt_demo_report_${(rows.length + 1).toString(36)}`,
+            ts: Date.parse(`${day}T${clock}+08:00`)
+        });
+        rows.push({ report_date: day, subject, message });
+    }
+    const intent = 'share_intent';
+    const open = 'shared_plan_open';
+    const use = 'plan_effective_use';
+    const previous = '2026-10-28';
+    const deadline = '2026-11-05';
+    add(previous, '23:00:00', 'sender', intent, 'sender', 'a');
+    add(previous, '23:00:00', 'sender', intent, 'sender', 'b');
+    add(previous, '23:15:00', 'earlier', open, 'earlier1', 'a');
+    add(start, '00:10:00', 'first', open, 'first1', 'a');
+    add(start, '00:11:00', 'first', open, 'first1', 'b');
+    add(start, '00:12:00', 'first', use, 'first1');
+    add(start, '00:12:00', 'sender', open, 'self', 'a');
+    add(start, '00:13:00', 'sender', use, 'self');
+    add(start, '00:14:00', 'first', use, 'different');
+    add(start, '00:14:00', 'other', use, 'first1');
+    add(start, '00:15:00', 'earlier', open, 'earlier2', 'a');
+    add(start, '00:16:00', 'earlier', use, 'earlier2');
+    add(start, '00:17:00', 'late', open, 'late1', 'a');
+    add(start, '00:18:00', 'boundary', open, 'boundary1', 'b');
+    add(deadline, '00:09:00', 'first', open, 'first2', 'b');
+    add(deadline, '00:11:00', 'first', use, 'first1');
+    add(deadline, '00:11:00', 'first', use, 'first2');
+    add(deadline, '00:12:00', 'first', use, 'first2');
+    add(deadline, '00:16:00', 'late', open, 'late2', 'a');
+    add(deadline, '00:17:01', 'late', use, 'late2');
+    add(deadline, '00:18:00', 'boundary', use, 'boundary1');
+    add(end, '23:59:59', 'pending', open, 'pending1', 'a');
+    add(end, '23:59:59', 'pending', use, 'pending1');
+    add(start, '00:20:00', 'other-environment', open, 'ignore', 'unknown', 'release');
+    add(start, '00:21:00', null, open, 'unknownid', 'a');
+    const unidentified = rows.pop();
+    const replays = [rows[3], { ...rows[3], report_date: '2026-10-30' }];
+    const jsonl = (items) => items.map((item) => JSON.stringify(item)).join('\n');
+    python(`
+import json, sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("""CREATE TABLE realtime_log_messages (
+        report_date TEXT, message_id INTEGER, timestamp INTEGER, level INTEGER,
+        url TEXT, traceid TEXT, marker TEXT, message TEXT, openid TEXT)""")
+    db.executemany("""INSERT INTO realtime_log_messages
+        (report_date, message_id, openid, message) VALUES (?, ?, ?, ?)""", [
+            (row["report_date"], index, row["subject"], row["message"])
+            for index, row in enumerate(json.load(sys.stdin))
+        ])
+`, monitor, JSON.stringify([...rows, ...replays, unidentified]));
+    const imported = runPython(directory, [CLI, monitor, database, previous, end, '--monitor-sqlite'], env);
+    assert.equal(imported.status, 0, imported.stderr);
+    const sourceBefore = fs.readFileSync(database);
+    const days = ['2026-10-29', '2026-10-30', '2026-10-31', ...Array.from({ length: 6 }, (_, i) => `2026-11-0${i + 1}`)];
+    const runs = days.map(report_date => ({
+        report_date, status: 'complete',
+        realtime_log_total: Number(rows.some(row => row.report_date === report_date))
+    }));
+    const runsInput = write('runs.jsonl', jsonl(runs));
+    const exportOf = (source) => jsonl(source.map(({ report_date, message }) => ({ report_date, message })));
+    const messages = write('messages.jsonl', exportOf([...rows, ...replays, unidentified]));
+    const report = (input = messages, withRuns = runsInput, verified = true, db = database) => {
+        const args = [CLI, input, db, start, end, '--share-report', '--environment', 'trial', '--runs', withRuns];
+        if (verified) args.push('--verified-identity');
+        const result = runPython(directory, args, reportEnv);
+        assert.equal(result.status, 0, result.stderr);
+        assert.doesNotMatch(result.stdout, /evt_demo|share_demo|plan_demo|other-environment|sender/);
+        return JSON.parse(result.stdout);
+    };
+    const unverified = report(messages, runsInput, false);
+    assert.equal(unverified.status, 'identity_unavailable');
+    assert.equal(unverified.observed, null);
+    assert.equal(unverified.conversionRate, null);
+    const partial = report();
+    assert.equal(partial.status, 'incomplete');
+    assert.equal(partial.identityCoverage.withoutDigest, 1);
+    assert.equal(partial.conversionRate, null);
+
+    // Rebuild the fixture without the unidentified log, as if the source were complete.
+    python(`import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("DELETE FROM realtime_log_messages WHERE openid IS NULL")
+`, monitor);
+    const completeDatabase = path.join(directory, 'complete.sqlite');
+    const rebuilt = runPython(directory, [CLI, monitor, completeDatabase, previous, end, '--monitor-sqlite'], env);
+    assert.equal(rebuilt.status, 0, rebuilt.stderr);
+    assert.deepEqual(fs.readFileSync(database), sourceBefore);
+    const completeBefore = fs.readFileSync(completeDatabase);
+    const completeMessages = write('complete-messages.jsonl', exportOf([...rows, ...replays]));
+    const completeReport = (input = completeMessages, withRuns = runsInput) => report(input, withRuns, true, completeDatabase);
+    const complete = completeReport();
+    assert.equal(complete.status, 'ready');
+    assert.deepEqual(complete.observed, {
+        recipientBatchPairs: 5, openedBatches: 2, pendingPairs: 1, maturePairs: 4, matureConvertedPairs: 2
+    });
+    assert.deepEqual(complete.diagnostics, { selfOpens: 1, unmatchedOpens: 0, unresolvedOpens: 0, repeatOpens: 3 });
+    assert.equal(complete.conversionRate, 0.5);
+    assert.equal(complete.events.duplicates, 2);
+    assert.deepEqual(completeReport(), complete);
+    assert.deepEqual(fs.readFileSync(completeDatabase), completeBefore);
+
+    const partialRuns = write('partial-runs.jsonl', jsonl(runs.filter(row => row.report_date !== '2026-11-02')));
+    const gap = completeReport(completeMessages, partialRuns);
+    assert.equal(gap.status, 'incomplete');
+    assert.deepEqual(gap.missingCollectionDates, ['2026-11-02']);
+    assert.equal(gap.conversionRate, null);
+    const truncated = completeReport(write('truncated-messages.jsonl', exportOf(rows.slice(1))));
+    assert.equal(truncated.status, 'incomplete');
+    assert.equal(truncated.events.missingImportedEvents, 1);
+    assert.equal(truncated.conversionRate, null);
+});
+
 test('D06 imports monitor SQLite via the CLI and reports coverage without exposing identities', (t) => {
     const env = { ...process.env };
     delete env.GROWTH_IDENTITY_KEY;

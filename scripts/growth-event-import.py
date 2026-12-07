@@ -1,7 +1,7 @@
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing, contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 import hashlib
 import hmac
 import json
@@ -17,6 +17,9 @@ EVENT_NAME = re.compile(r'[a-z][a-z0-9_]{0,63}')
 EVENT_ID = re.compile(r'evt_[a-z0-9]+_[a-z0-9]+_[a-z0-9]+')
 APP_VERSION = re.compile(r'[0-9]{1,8}(?:\.[0-9]{1,8}){2}')
 ENVIRONMENTS = ('develop', 'trial', 'release', 'unknown')
+SHARE_EVENTS = ('share_intent', 'shared_plan_open', 'plan_effective_use')
+SHARE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+SHANGHAI = timezone(timedelta(hours=8))
 LEGACY_FIELDS = ('timestamp', 'level', 'url', 'traceid', 'event', 'sessionId',
                  'page', 'appVersion', 'payload')
 
@@ -215,6 +218,172 @@ def coverage(total, covered):
             'ratio': covered / total if total else None, 'status': status}
 
 
+def day_start_ms(day):
+    return int(datetime.combine(day, time.min, SHANGHAI).timestamp()) * 1000
+
+
+def runtime_id(value, prefix):
+    return (isinstance(value, str) and len(value) <= 48 and
+            re.fullmatch(prefix + r'_[a-z0-9]+_[a-z0-9]+_[a-z0-9]+', value) is not None)
+
+
+def read_share_events(path, db, end, environment, counts):
+    subjects = {key: (day, name, subject) for key, day, name, subject in db.execute('''
+        SELECT event_key, report_date, event, subject_digest FROM events
+        LEFT JOIN event_identities USING (event_version, event_key)
+        WHERE event_version = 1 AND environment = ? AND report_date <= ?
+        AND event IN (?, ?, ?)''', (environment, end.isoformat(), *SHARE_EVENTS))}
+    events = {}
+    conflicts = set()
+    for row in read_rows(path, counts):
+        try:
+            day = parse_date(row.get('report_date'))
+            if day > end:
+                continue
+            event = event_from_row(row)
+            if event is None or event.get('event') not in SHARE_EVENTS:
+                continue
+            if event.get('environment') != environment:
+                continue
+            if type(event.get('eventVersion')) is not int or event['eventVersion'] != 1:
+                raise ValueError('无效分享事件版本')
+            key = event_key(row, event, day.isoformat(), 1)
+            match = subjects.get(key)
+            if match and match[0] != day.isoformat():
+                # The importer keeps the original day for an event replayed in another daily export.
+                counts['duplicates'] += 1
+                continue
+            occurred = event.get('ts')
+            if (type(occurred) is not int or
+                    not day_start_ms(day) <= occurred < day_start_ms(day + timedelta(days=1))):
+                raise ValueError('事件时间与统计日不符')
+            name = event['event']
+            payload = event.get('payload')
+            if not isinstance(payload, dict) or not runtime_id(payload.get('planId'), 'plan'):
+                raise ValueError('无效分享方案 ID')
+            batch = payload.get('shareBatch') if name != 'plan_effective_use' else None
+            if name != 'plan_effective_use' and not runtime_id(batch, 'share'):
+                raise ValueError('无效分享批次')
+            if name == 'plan_effective_use' and payload.get('action') not in ('calculate', 'use_plan', 'copy_result'):
+                raise ValueError('无效方案使用动作')
+        except (ValueError, RecursionError):
+            counts['badLines'] += 1
+            continue
+        subject = match[2] if match and match[:2] == (day.isoformat(), name) else None
+        record = (occurred, name, subject, payload['planId'], batch)
+        if key in events:
+            counts['duplicates'] += 1
+            if events[key] != record:
+                conflicts.add(key)
+        else:
+            events[key] = record
+    counts['conflictingEventIds'] = len(conflicts)
+    counts['missingImportedEvents'] = len(subjects.keys() - events.keys())
+    return [record for key, record in events.items() if key not in conflicts]
+
+
+def report_missing_days(path, start, end, events, counts):
+    complete = set()
+    incomplete = set()
+    event_days = {datetime.fromtimestamp(event[0] // 1000, SHANGHAI).date() for event in events}
+    for row in read_rows(path, counts):
+        try:
+            day = parse_date(row.get('report_date'))
+        except ValueError:
+            counts['badLines'] += 1
+            continue
+        if start <= day <= end:
+            total = row.get('realtime_log_total')
+            # One monitor log entry can contain several structured messages.
+            if (row.get('status') == 'complete' and type(total) is int and
+                    (total > 0 or (total == 0 and day not in event_days))):
+                complete.add(day)
+            else:
+                incomplete.add(day)
+    covered = complete - incomplete
+    dates = (start + timedelta(days=offset) for offset in range((end - start).days + 1))
+    return [day.isoformat() for day in dates if day not in covered]
+
+
+def attribute_share_uses(events, start_ms, cutoff_ms):
+    senders = defaultdict(set)
+    first_intents = {}
+    for occurred, name, subject, plan, batch in events:
+        if name == 'share_intent':
+            senders[batch].add((subject, plan))
+            first_intents[batch] = min(occurred, first_intents.get(batch, occurred))
+
+    eligible_senders = {batch: next(iter(owners))[0] for batch, owners in senders.items() if len(owners) == 1}
+    first_opens = {}
+    latest_opens = defaultdict(dict)
+    converted = set()
+    stats = Counter(selfOpens=0, unmatchedOpens=0, unresolvedOpens=0, repeatOpens=0)
+    # At equal millisecond precision, a recorded open can precede a use.
+    for occurred, name, subject, plan, batch in sorted(events, key=lambda event: (event[0], event[1] == 'plan_effective_use')):
+        if name == 'shared_plan_open':
+            if batch not in senders or occurred < first_intents[batch]:
+                stats['unmatchedOpens'] += 1
+            elif subject is None or eligible_senders.get(batch) is None:
+                stats['unresolvedOpens'] += 1
+            elif eligible_senders[batch] == subject:
+                stats['selfOpens'] += 1
+            else:
+                pair = (subject, batch)
+                if pair in first_opens:
+                    stats['repeatOpens'] += 1
+                first_opens.setdefault(pair, occurred)
+                latest_opens[(subject, plan)][batch] = occurred
+        elif name == 'plan_effective_use' and subject is not None:
+            matches = [(opened, candidate) for candidate, opened in latest_opens.get((subject, plan), {}).items()
+                       if occurred <= first_opens[(subject, candidate)] + SHARE_WINDOW_MS]
+            if matches:
+                _, candidate = max(matches)
+                converted.add((subject, candidate))
+
+    cohort = {pair for pair, opened in first_opens.items() if start_ms <= opened < cutoff_ms}
+    mature = {pair for pair in cohort if first_opens[pair] + SHARE_WINDOW_MS < cutoff_ms}
+    observed = {
+        'recipientBatchPairs': len(cohort),
+        'openedBatches': len({batch for _, batch in cohort}),
+        'pendingPairs': len(cohort - mature),
+        'maturePairs': len(mature),
+        'matureConvertedPairs': len(mature & converted),
+    }
+    return observed, dict(stats)
+
+
+def run_share_report(args, start, end):
+    if args.runs is None or args.environment is None or args.monitor_sqlite:
+        raise ValueError('分享报表需要脱敏事件 JSONL、D06 分析库、--runs 和 --environment')
+    event_counts = Counter(badLines=0, duplicates=0)
+    run_counts = Counter(badLines=0)
+    with closing(sqlite3.connect(args.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        events = read_share_events(args.input, db, end, args.environment, event_counts)
+    missing = report_missing_days(args.runs, start, end, events, run_counts)
+    identity = coverage(len(events), sum(event[2] is not None for event in events))
+    observed = diagnostics = None
+    if args.verified_identity and identity['withDigest']:
+        observed, diagnostics = attribute_share_uses(events, day_start_ms(start), day_start_ms(end + timedelta(days=1)))
+    if not args.verified_identity or not identity['withDigest']:
+        status = 'identity_unavailable'
+    elif (missing or identity['status'] != 'complete' or event_counts['badLines'] or
+          event_counts['conflictingEventIds'] or event_counts['missingImportedEvents'] or
+          run_counts['badLines'] or diagnostics['unresolvedOpens'] or diagnostics['unmatchedOpens']):
+        status = 'incomplete'
+    elif not observed['maturePairs']:
+        status = 'awaiting_maturity'
+    else:
+        status = 'ready'
+    return {
+        'cohortStartDate': start.isoformat(), 'settledThrough': end.isoformat(),
+        'timezone': 'Asia/Shanghai', 'environment': args.environment, 'windowHours': 168,
+        'status': status, 'missingCollectionDates': missing, 'identityCoverage': identity,
+        'events': dict(event_counts), 'badRunLines': run_counts['badLines'],
+        'observed': observed, 'diagnostics': diagnostics,
+        'conversionRate': observed['matureConvertedPairs'] / observed['maturePairs'] if status == 'ready' else None,
+    }
+
+
 def load_identity_key():
     value = os.environ.get('GROWTH_IDENTITY_KEY', '')
     if not re.fullmatch(r'[0-9a-fA-F]{64}', value):
@@ -274,20 +443,33 @@ def run(args, start, end):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='导入监控事件并输出日期、版本及身份摘要覆盖。')
+    parser = argparse.ArgumentParser(description='导入监控事件，或从脱敏消息和 D06 分析库生成分享报表。')
     parser.add_argument('input', type=Path, help='监控 JSONL 导出或配合 --monitor-sqlite 使用的监控 SQLite')
-    parser.add_argument('database', type=Path, help='独立的输出 SQLite 路径')
+    parser.add_argument('database', type=Path, help='导入时为独立输出库，分享报表时为只读 D06 分析库')
     parser.add_argument('start_date', help='起始日期 YYYY-MM-DD，含当日')
     parser.add_argument('end_date', help='结束日期 YYYY-MM-DD，含当日')
     parser.add_argument('--runs', type=Path, help='可选的 runs.jsonl，用于识别已采集的无事件日期')
     parser.add_argument('--monitor-sqlite', action='store_true',
                         help='只读监控 SQLite 消息表，使用服务端 GROWTH_IDENTITY_KEY 生成身份摘要')
+    parser.add_argument('--share-report', action='store_true',
+                        help='只读分享报表，起始日为接收 cohort 下界，结束日为最后已结算日')
+    parser.add_argument('--environment', choices=ENVIRONMENTS[:3], help='分享报表使用的单一运行环境')
+    parser.add_argument('--verified-identity', action='store_true',
+                        help='已完成 D06 身份语义和稳定性核验，可输出分享接收人数口径')
     args = parser.parse_args()
     try:
         start, end = parse_date(args.start_date), parse_date(args.end_date)
         if start > end:
             raise ValueError('起始日期须早于或等于结束日期')
-        print(json.dumps(run(args, start, end), ensure_ascii=False, indent=2))
+        if args.share_report:
+            if end == date.max:
+                raise ValueError('结束日须早于 9999-12-31')
+            report = run_share_report(args, start, end)
+        else:
+            if args.environment or args.verified_identity:
+                raise ValueError('--environment 和 --verified-identity 仅供分享报表使用')
+            report = run(args, start, end)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
     except ValueError as error:
         parser.error(str(error))
     except (OSError, sqlite3.Error):
