@@ -1,4 +1,5 @@
 const APP_VERSION = '1.2.0'
+const SCENE_KEYS = ['clouds', 'sunset', 'stars', 'traffic', 'crowd', 'plants']
 
 const formatTime = date => {
   const year = date.getFullYear()
@@ -18,5 +19,6 @@ const formatNumber = n => {
 
 module.exports = {
   APP_VERSION,
+  SCENE_KEYS,
   formatTime
 }

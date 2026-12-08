@@ -1,8 +1,10 @@
+const { SCENE_KEYS } = require('./util');
+
 const FIRST_SOURCE_KEY = 'growthFirstSource';
 const CHANNEL_CAMPAIGNS = new Map([
-    ['tutorial', ['sunset']],
-    ['photo_club', ['sunset_walk']],
-    ['unknown', []]
+    ['tutorial', new Map([['sunset', 'sunset']])],
+    ['photo_club', new Map([['sunset_walk', 'sunset']])],
+    ['unknown', new Map()]
 ]);
 const UNKNOWN_SOURCE = Object.freeze({ channel: 'unknown' });
 
@@ -14,7 +16,14 @@ function normalizeSource(value) {
     const campaigns = CHANNEL_CAMPAIGNS.get(channel);
     if (!campaigns) return;
     if (!Object.prototype.hasOwnProperty.call(value, 'campaign')) return { channel };
-    if (campaigns.includes(value.campaign)) return { channel, campaign: value.campaign };
+    if (campaigns.has(value.campaign)) return { channel, campaign: value.campaign };
+}
+
+function getCampaignScene(params) {
+    const source = normalizeSource(params);
+    if (!source?.campaign || !Object.prototype.hasOwnProperty.call(params, 'sceneKey')) return;
+    const scene = CHANNEL_CAMPAIGNS.get(source.channel).get(source.campaign);
+    if (params.sceneKey === scene && SCENE_KEYS.includes(scene)) return scene;
 }
 
 function createFirstSourceTracker() {
@@ -42,4 +51,4 @@ function createFirstSourceTracker() {
     };
 }
 
-module.exports = { UNKNOWN_SOURCE, normalizeSource, createFirstSourceTracker };
+module.exports = { CHANNEL_CAMPAIGNS, UNKNOWN_SOURCE, normalizeSource, getCampaignScene, createFirstSourceTracker };

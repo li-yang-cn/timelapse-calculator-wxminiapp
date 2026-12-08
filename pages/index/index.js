@@ -258,7 +258,10 @@ Page({
     },
 
     applyPreset(e) {
-        const index = Number(e.currentTarget.dataset.index);
+        this.selectPreset(Number(e.currentTarget.dataset.index));
+    },
+
+    selectPreset(index) {
         const preset = this.data.presets[index];
         if (!preset) {
             return;
@@ -1306,10 +1309,38 @@ Page({
         if (action === 'accept') this.restoreSharePlan(pending.snapshot, 'share');
     },
 
+    showCampaignScene() {
+        const app = typeof getApp === 'function' && getApp();
+        const sceneKey = app?.pendingCampaignScene;
+        if (!sceneKey) return;
+        app.pendingCampaignScene = undefined;
+        const index = this.data.presets.findIndex(preset => preset.sceneKey === sceneKey);
+        if (index < 0) return;
+
+        const { entryId, reason } = app.globalData.entry;
+        if (reason === 'cold_start') {
+            this.selectPreset(index);
+            return;
+        }
+
+        wx.showModal({
+            title: `载入${this.data.presets[index].name}方案？`,
+            content: '载入后将替换当前表单。',
+            confirmText: '载入',
+            cancelText: '保留编辑',
+            success: ({ confirm }) => {
+                if (confirm && !this.pageHidden && app.globalData.entry.entryId === entryId) {
+                    this.selectPreset(index);
+                }
+            }
+        });
+    },
+
     onShow() {
         this.pageHidden = false;
         this.showPendingShare();
         this.track('page_view');
+        this.showCampaignScene();
         this.observeRiskPanel();
     },
 

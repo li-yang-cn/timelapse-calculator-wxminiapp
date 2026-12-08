@@ -1,4 +1,8 @@
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
 const appConfig = require('../app.json');
 
@@ -10,6 +14,40 @@ const FIRST_SOURCE_KEY = 'growthFirstSource';
 const TUTORIAL = { channel: 'tutorial', campaign: 'sunset' };
 const PHOTO_CLUB = { channel: 'photo_club', campaign: 'sunset_walk' };
 const UNKNOWN = { channel: 'unknown' };
+const CHANNEL_ENTRY_CLI = path.join(__dirname, '../scripts/growth-channel-entry.cjs');
+
+function runChannelEntry(...args) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'growth-channel-entry-'));
+  const stdout = path.join(directory, 'stdout');
+  const stderr = path.join(directory, 'stderr');
+  const out = fs.openSync(stdout, 'w');
+  const err = fs.openSync(stderr, 'w');
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  try {
+    const result = spawnSync(process.execPath, [CHANNEL_ENTRY_CLI, ...args], {
+      env, stdio: ['ignore', out, err], timeout: 10000
+    });
+    assert.ifError(result.error);
+    return { status: result.status, stdout: fs.readFileSync(stdout, 'utf8'), stderr: fs.readFileSync(stderr, 'utf8') };
+  } finally {
+    fs.closeSync(out);
+    fs.closeSync(err);
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function campaignLaunch(source) {
+  const generated = runChannelEntry(source.channel, source.campaign, 'sunset');
+  assert.equal(generated.status, 0, generated.stderr);
+  const { path, page, query, checklist } = JSON.parse(generated.stdout);
+  const entryUrl = new URL(path, 'https://example.test');
+  assert.equal(page, INDEX);
+  assert.equal(entryUrl.pathname, `/${page}`);
+  assert.equal(entryUrl.search, `?${query}`);
+  assert.ok(checklist.some(item => item.includes('plan_effective_use')));
+  return { path: page, scene: 1007, query: Object.fromEntries(entryUrl.searchParams) };
+}
 
 // miniapp-minitor 通过固定前缀取出 JSON，不要求新字段。
 function parseMonitorEvent(message) {
@@ -511,6 +549,110 @@ test('bad channel parameters are unknown and an unknown first source stays recor
   app.onShow({ path: INDEX, scene: 1007, query: PHOTO_CLUB });
   assert.deepEqual(entries().at(-1).payload.firstSource, UNKNOWN);
   assert.deepEqual(entries().at(-1).payload.currentSource, PHOTO_CLUB);
+});
+
+test('D17 generated tutorial and club paths lead to the same preset with distinct entry attribution', (t) => {
+  const tutorial = campaignLaunch(TUTORIAL);
+  const club = campaignLaunch(PHOTO_CLUB);
+  const { app, entries, events, loadPage } = launchApp(t);
+
+  for (const [options, source] of [[tutorial, TUTORIAL], [club, PHOTO_CLUB]]) {
+    app.onLaunch(options);
+    app.onShow(options);
+    const page = loadPage(INDEX, options.query);
+    page.onShow();
+    const entry = entries().at(-1);
+    assert.deepEqual(entry.payload.currentSource, source);
+    assert.deepEqual(entry.payload.firstSource, TUTORIAL);
+    assert.equal(entry.payload.sceneKey, 'sunset');
+    assert.equal(page.data.selectedPreset.sceneKey, 'sunset');
+    assert.equal(page.data.interval, '14.40');
+    assert.equal(page.data.totalFrames, 375);
+    assert.equal(events.at(-1).event, 'calculate_success');
+    assert.equal(events.at(-1).entryId, entry.entryId);
+    assert.ok(!events.some(event => event.entryId === entry.entryId && event.event === 'plan_effective_use'));
+    page.usePlan();
+    assert.equal(events.at(-1).event, 'plan_effective_use');
+    assert.equal(events.at(-1).payload.sceneKey, 'sunset');
+    assert.equal(events.at(-1).entryId, entry.entryId);
+  }
+  assert.equal(entries().length, 2);
+  assert.notEqual(entries()[0].entryId, entries()[1].entryId);
+});
+
+test('D17 validates registered triples and falls back for changed links', (t) => {
+  const listed = runChannelEntry('--list');
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.deepEqual(JSON.parse(listed.stdout), [
+    { ...TUTORIAL, sceneKey: 'sunset' },
+    { ...PHOTO_CLUB, sceneKey: 'sunset' }
+  ]);
+  for (const args of [
+    [], ['tutorial', 'sunset'], ['tutorial', 'sunset', 'sunset', 'extra'],
+    ['unknown', 'sunset', 'sunset'], ['tutorial', 'sunset_walk', 'sunset'],
+    ['tutorial', 'sunset', 'stars'], ['tutorial', 'sunset', 'manual'],
+    ['tutorial', 'sunset', 'sunset&channel=photo_club'],
+    ['tutorial', 'sunset', 'x'.repeat(65)]
+  ]) {
+    const result = runChannelEntry(...args);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /已登记/);
+  }
+
+  const { app, entries, loadPage } = launchApp(t);
+  for (const options of [
+    { path: INDEX, query: { ...TUTORIAL, sceneKey: 'stars' } },
+    { path: INDEX, query: { ...TUTORIAL, sceneKey: ['sunset'] } },
+    { path: INDEX, query: { ...TUTORIAL, sceneKey: 'sunset', campaign: 'sunset_walk' } },
+    { path: CHECKLIST, query: { ...TUTORIAL, sceneKey: 'sunset' } }
+  ]) {
+    app.onLaunch(options);
+    const page = loadPage(INDEX, options.query);
+    page.onShow();
+    assert.equal(entries().at(-1).payload.sceneKey, undefined);
+    assert.equal(page.data.lastResult, null);
+  }
+});
+
+test('D17 hot campaign links preserve edits until accepted and ignore stale or repeated callbacks', (t) => {
+  const tutorial = campaignLaunch(TUTORIAL);
+  const club = campaignLaunch(PHOTO_CLUB);
+  const { app, entries, events, loadPage } = launchApp(t);
+  const prompts = [];
+  wx.showModal = options => prompts.push(options);
+  app.onLaunch({ path: INDEX });
+  const page = loadPage(INDEX);
+  page.onShow();
+  page.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '17.5' } });
+
+  function open(options) {
+    page.onHide();
+    app.onHide();
+    app.onShow(options);
+    page.onShow();
+  }
+
+  open(tutorial);
+  assert.match(prompts[0].title, /日落/);
+  assert.equal(page.data.duration, '17.5');
+  prompts[0].success({ cancel: true });
+  open(tutorial);
+  assert.equal(prompts.length, 1);
+  assert.equal(entries().length, 2);
+  assert.equal(page.data.history.length, 0);
+
+  open(club);
+  assert.equal(prompts.length, 2);
+  open(tutorial);
+  prompts[1].success({ confirm: true });
+  assert.equal(page.data.duration, '17.5');
+  assert.equal(page.data.history.length, 0);
+  prompts[2].success({ confirm: true });
+  assert.equal(page.data.interval, '14.40');
+  assert.equal(page.data.history.length, 1);
+  assert.equal(events.at(-1).entryId, entries().at(-1).entryId);
+  assert.equal(events.filter(event => event.event === 'calculate_success').length, 1);
 });
 
 test('a source write failure preserves the earliest source in memory and retries on a new entry', (t) => {

@@ -1,16 +1,17 @@
 const { trackEvent } = require('./utils/events');
-const { createRuntimeId, normalizeEntry, externalEntryKey } = require('./utils/entry');
-const { UNKNOWN_SOURCE, normalizeSource, createFirstSourceTracker } = require('./utils/attribution');
+const { CALCULATOR_PATH, createRuntimeId, normalizeEntry, externalEntryKey } = require('./utils/entry');
+const { UNKNOWN_SOURCE, normalizeSource, getCampaignScene, createFirstSourceTracker } = require('./utils/attribution');
 
 const { parseShareQuery, hasShareQuery } = require('./utils/share-plan');
 
 function readForegroundEntry(options) {
     const entry = normalizeEntry(options);
     const query = options && options.query;
-    const share = entry.path === 'pages/index/index' && hasShareQuery(query)
+    const share = entry.path === CALCULATOR_PATH && hasShareQuery(query)
         ? { snapshot: parseShareQuery(query) } : null;
+    const campaignScene = entry.path === CALCULATOR_PATH && !share ? getCampaignScene(entry.params) : undefined;
     const key = externalEntryKey(entry);
-    return { entry, share, key: share ? JSON.stringify([key, share]) : key };
+    return { entry, share, campaignScene, key: share ? JSON.stringify([key, share]) : key };
 }
 
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
@@ -19,10 +20,10 @@ App({
     onLaunch(options) {
         this.backgroundedAt = null;
         this.getFirstSource = createFirstSourceTracker();
-        const { entry, key } = readForegroundEntry(options);
+        const { entry, key, campaignScene } = readForegroundEntry(options);
         this.lastExternalEntryKey = key;
         this.hasResumed = false;
-        this.openEntry({ ...entry, path: entry.path || 'pages/index/index' }, 'cold_start');
+        this.openEntry({ ...entry, path: entry.path || CALCULATOR_PATH }, 'cold_start', { campaignScene });
 
         try {
             const storedLogs = wx.getStorageSync('logs');
@@ -47,12 +48,12 @@ App({
         const elapsed = Date.now() - this.backgroundedAt;
         this.backgroundedAt = null;
         this.hasResumed = true;
-        const { entry, key, share } = readForegroundEntry(options);
+        const { entry, key, share, campaignScene } = readForegroundEntry(options);
         const newExternalEntry = key !== null && key !== this.lastExternalEntryKey;
         this.lastExternalEntryKey = key;
 
         if (newExternalEntry) {
-            this.openEntry(entry, 'external_entry', share);
+            this.openEntry(entry, 'external_entry', { share, campaignScene });
         } else if (elapsed >= SESSION_TIMEOUT_MS) {
             this.openEntry({ ...entry, params: {} }, 'background_timeout');
         }
@@ -60,12 +61,13 @@ App({
     onHide() {
         if (this.backgroundedAt === null) this.backgroundedAt = Date.now();
     },
-    openEntry(entry, reason, share = null) {
+    openEntry(entry, reason, { share = null, campaignScene } = {}) {
         const sessionId = createRuntimeId('s');
         const entryId = createRuntimeId('e');
         const currentSource = normalizeSource(entry.params) || UNKNOWN_SOURCE;
         const firstSource = this.getFirstSource(currentSource);
         this.pendingShare = share && { ...share, entryId };
+        this.pendingCampaignScene = campaignScene;
         this.globalData.sessionId = sessionId;
         this.globalData.entry = { ...entry, entryId, reason };
         trackEvent('entry_open', 'app', this.globalData, {
@@ -73,7 +75,8 @@ App({
             path: entry.path,
             platformScene: entry.platformScene,
             currentSource,
-            firstSource
+            firstSource,
+            sceneKey: campaignScene
         });
     },
     globalData: {

@@ -1,5 +1,5 @@
 const log = require('./logs/logs');
-const { APP_VERSION } = require('./util');
+const { APP_VERSION, SCENE_KEYS } = require('./util');
 const { createRuntimeId, isRuntimeId, PAGE_PATHS } = require('./entry');
 const { normalizeSource } = require('./attribution');
 
@@ -9,7 +9,6 @@ const EVENT_PREFIX = '[EVENT] ';
 const MAX_EVENT_BYTES = 768;
 const PAGES = ['index', 'checklist', 'instructions'];
 const ENVIRONMENTS = ['develop', 'trial', 'release'];
-const SCENE_KEYS = ['clouds', 'sunset', 'stars', 'traffic', 'crowd', 'plants'];
 const CALCULATION_FIELDS = ['duration', 'finalDuration', 'interval', 'totalFrames'];
 const RISK_TYPES = ['high_total_frames', 'short_interval', 'long_duration'];
 
@@ -52,7 +51,8 @@ const SCHEMAS = new Map(Object.entries({
         path: (value) => value === null || PAGE_PATHS.has(value) ? value : undefined,
         platformScene: (value) => value === null ? null : platformScene(value),
         currentSource: normalizeSource,
-        firstSource: normalizeSource
+        firstSource: normalizeSource,
+        sceneKey
     },
     page_view: {},
     calculate_success: {

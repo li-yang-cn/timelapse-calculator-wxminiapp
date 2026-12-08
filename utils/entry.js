@@ -1,7 +1,8 @@
 const { normalizeSource } = require('./attribution');
 
+const CALCULATOR_PATH = 'pages/index/index';
 const PAGE_PATHS = new Set([
-    'pages/index/index',
+    CALCULATOR_PATH,
     'pages/checklist/checklist',
     'pages/instructions/instructions'
 ]);
@@ -47,4 +48,4 @@ function externalEntryKey(entry) {
     return hasParams || hasExternalScene ? JSON.stringify(entry) : null;
 }
 
-module.exports = { createRuntimeId, isRuntimeId, normalizeEntry, externalEntryKey, PAGE_PATHS };
+module.exports = { createRuntimeId, isRuntimeId, normalizeEntry, externalEntryKey, CALCULATOR_PATH, PAGE_PATHS };
