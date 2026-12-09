@@ -146,9 +146,9 @@ test('D16 attributes a 7-day mature receiver cohort from the read-only report CL
     const start = '2026-10-29';
     const end = '2026-11-06';
     const rows = [];
-    function add(day, clock, subject, event, plan, batch, environment = 'trial') {
+    function add(day, clock, subject, event, plan, batch, environment = 'trial', action = 'use_plan') {
         const payload = { planId: `plan_demo_card_${plan}` };
-        if (event === 'plan_effective_use') payload.action = 'use_plan';
+        if (event === 'plan_effective_use') payload.action = action;
         else payload.shareBatch = `share_demo_card_${batch}`;
         const message = '[EVENT] ' + JSON.stringify({
             event, payload, eventVersion: 1, environment,
@@ -167,7 +167,7 @@ test('D16 attributes a 7-day mature receiver cohort from the read-only report CL
     add(previous, '23:15:00', 'earlier', open, 'earlier1', 'a');
     add(start, '00:10:00', 'first', open, 'first1', 'a');
     add(start, '00:11:00', 'first', open, 'first1', 'b');
-    add(start, '00:12:00', 'first', use, 'first1');
+    add(start, '00:12:00', 'first', use, 'first1', undefined, 'trial', 'save_plan');
     add(start, '00:12:00', 'sender', open, 'self', 'a');
     add(start, '00:13:00', 'sender', use, 'self');
     add(start, '00:14:00', 'first', use, 'different');
@@ -182,7 +182,7 @@ test('D16 attributes a 7-day mature receiver cohort from the read-only report CL
     add(deadline, '00:12:00', 'first', use, 'first2');
     add(deadline, '00:16:00', 'late', open, 'late2', 'a');
     add(deadline, '00:17:01', 'late', use, 'late2');
-    add(deadline, '00:18:00', 'boundary', use, 'boundary1');
+    add(deadline, '00:18:00', 'boundary', use, 'boundary1', undefined, 'trial', 'reuse_plan');
     add(end, '23:59:59', 'pending', open, 'pending1', 'a');
     add(end, '23:59:59', 'pending', use, 'pending1');
     add(start, '00:20:00', 'other-environment', open, 'ignore', 'unknown', 'release');

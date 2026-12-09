@@ -95,6 +95,17 @@
         <view class="result-actions">
             <button class="use-plan-button" bindtap="usePlan">使用方案</button>
             <button class="copy-button" bindtap="copyResult">复制结果</button>
+            <button wx:if="{{planNameDraft === null}}" bindtap="openPlanName">保存为拍摄计划</button>
+        </view>
+        <view wx:if="{{planNameDraft !== null}}" class="plan-save-form">
+            <label for="plan-name">计划名称</label>
+            <input id="plan-name" value="{{planNameDraft}}" maxlength="{{planNameLimit}}"
+                placeholder="例如：周末日落" bindinput="editPlanName" confirm-type="done" bindconfirm="saveCurrentPlan" />
+            <view class="result-note">本机保留最近保存的一份拍摄计划，可在清单页载入。</view>
+            <view class="result-actions">
+                <button class="use-plan-button" bindtap="saveCurrentPlan">保存计划</button>
+                <button bindtap="cancelPlanSave">取消</button>
+            </view>
         </view>
         <view wx:if="{{selectedPreset}}" class="result-note scene-reference">
             <view>{{selectedPreset.name}}参考 · {{selectedPreset.note}}</view>

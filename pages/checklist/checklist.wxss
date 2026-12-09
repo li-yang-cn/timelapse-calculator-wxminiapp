@@ -52,6 +52,14 @@
     font-weight: 600;
 }
 
+.saved-plan-name,
+.saved-plan-summary {
+    margin-bottom: 12rpx;
+    color: #dddddd;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
 .form-row {
     display: flex;
     align-items: center;

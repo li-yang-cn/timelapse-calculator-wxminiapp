@@ -79,7 +79,7 @@ const SCHEMAS = new Map(Object.entries({
     history_collapse: historyCount,
     history_load: { index: integerIn(0, Number.MAX_SAFE_INTEGER), ...plan },
     copy_result: { source: oneOf('history', 'current'), ...riskFlag, ...plan },
-    plan_effective_use: { ...plan, action: oneOf('calculate', 'use_plan', 'copy_result') },
+    plan_effective_use: { ...plan, action: oneOf('calculate', 'use_plan', 'copy_result', 'save_plan', 'reuse_plan') },
     share_intent: sharedPlan,
     shared_plan_open: sharedPlan,
     share_image_generated: riskFlag,

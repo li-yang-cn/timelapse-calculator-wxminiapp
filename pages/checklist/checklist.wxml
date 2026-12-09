@@ -5,6 +5,20 @@
     <view class="notice">{{storageNotice}}</view>
 
     <view class="section">
+        <view class="section-title">已保存的拍摄计划</view>
+        <block wx:if="{{savedPlan}}">
+            <view class="saved-plan-name">{{savedPlan.name}}</view>
+            <view class="saved-plan-summary">每隔 {{savedPlan.snapshot.interval}} 秒拍一张，共 {{savedPlan.snapshot.totalFrames}} 张</view>
+            <button bindtap="reuseSavedPlan">再次使用</button>
+        </block>
+        <block wx:elif="{{savedPlanUnavailable}}">
+            <view class="empty-list">暂时无法读取拍摄计划。</view>
+            <button bindtap="loadSavedPlan">重试</button>
+        </block>
+        <view wx:else class="empty-list">在计算器生成结果后，即可保存拍摄计划。</view>
+    </view>
+
+    <view class="section">
         <view class="section-title">计划事件</view>
         <view class="form-row">
             <view class="form-label">名称</view>

@@ -264,7 +264,9 @@ def read_share_events(path, db, end, environment, counts):
             batch = payload.get('shareBatch') if name != 'plan_effective_use' else None
             if name != 'plan_effective_use' and not runtime_id(batch, 'share'):
                 raise ValueError('无效分享批次')
-            if name == 'plan_effective_use' and payload.get('action') not in ('calculate', 'use_plan', 'copy_result'):
+            if name == 'plan_effective_use' and payload.get('action') not in (
+                'calculate', 'use_plan', 'copy_result', 'save_plan', 'reuse_plan'
+            ):
                 raise ValueError('无效方案使用动作')
         except (ValueError, RecursionError):
             counts['badLines'] += 1

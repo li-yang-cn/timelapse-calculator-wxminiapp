@@ -1,5 +1,7 @@
 var log = require('../../utils/logs/logs')
 const { trackPage } = require('../../utils/events');
+const { CALCULATOR_PATH } = require('../../utils/entry');
+const { readLocalPlan } = require('../../utils/local-plan');
 
 const STORAGE_KEY = 'plannedEventChecklist';
 
@@ -194,7 +196,9 @@ function serializeChecklist(checklist) {
 
 Page({
     data: {
-        storageNotice: '隐私提醒：本小程序不收集个人信息，清单仅保存在微信本地缓存中。清理缓存、删除小程序或更换设备后，数据可能丢失。',
+        storageNotice: '拍摄计划和清单仅保存在当前设备。清理缓存、删除小程序或更换设备后，数据可能丢失。',
+        savedPlan: null,
+        savedPlanUnavailable: false,
         eventName: '',
         eventDate: '',
         checklist: cloneChecklist(DEFAULT_CHECKLIST),
@@ -215,6 +219,30 @@ Page({
 
     onShow() {
         trackPage(this, 'checklist');
+        this.loadSavedPlan();
+    },
+
+    loadSavedPlan() {
+        try {
+            this.setData({ savedPlan: readLocalPlan(), savedPlanUnavailable: false });
+        } catch {
+            this.setData({ savedPlan: null, savedPlanUnavailable: true });
+        }
+    },
+
+    reuseSavedPlan() {
+        const app = getApp();
+        const snapshot = this.data.savedPlan?.snapshot;
+        if (!snapshot || app.pendingLocalPlan) return;
+        app.pendingLocalPlan = snapshot;
+        wx.switchTab({
+            url: `/${CALCULATOR_PATH}`,
+            fail: () => {
+                if (app.pendingLocalPlan !== snapshot) return;
+                app.pendingLocalPlan = null;
+                wx.showToast({ title: '未能打开计算器，请重试', icon: 'none' });
+            }
+        });
     },
 
     loadChecklist() {

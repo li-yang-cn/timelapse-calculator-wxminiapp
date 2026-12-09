@@ -2,6 +2,7 @@ var log = require('../../utils/logs/logs')
 const { APP_VERSION } = require('../../utils/util');
 const { trackPage, getEnvironment } = require('../../utils/events');
 const { createRuntimeId, isRuntimeId } = require('../../utils/entry');
+const { PLAN_NAME_LIMIT, normalizeName, saveLocalPlan } = require('../../utils/local-plan');
 
 const FRAME_CONSISTENCY_TOLERANCE = 1;
 const INPUT_RULES = {
@@ -95,6 +96,8 @@ Page({
         historyIsEmpty: true,
         historyExpanded: false,
         lastResult: null,
+        planNameDraft: null,
+        planNameLimit: PLAN_NAME_LIMIT,
         shareImageGenerating: false,
         pendingShare: null,
         developerTools: false,
@@ -154,7 +157,7 @@ Page({
         this.stopRiskObserver();
         const providedFields = this.getCurrentProvidedFields({ ...this.data, ...patch });
         const missing = this.getMissingInput(providedFields);
-        this.setData({ conflict: null, ...patch, inputHint: missing ? missing.message : '' });
+        this.setData({ conflict: null, planNameDraft: null, ...patch, inputHint: missing ? missing.message : '' });
     },
 
     showResetForFailedCalculation() {
@@ -377,6 +380,7 @@ Page({
             conflict: null,
             riskAcknowledged: false,
             lastResult: resultRecord,
+            planNameDraft: null,
             inputHint: '',
             riskWarnings,
             calculatedFields,
@@ -740,6 +744,7 @@ Page({
             selectedPresetIndex: null,
             selectedPreset: null,
             lastResult: null,
+            planNameDraft: null,
             riskWarnings: [],
             calculatedFields: {
                 duration: false,
@@ -801,6 +806,15 @@ Page({
             return;
         }
 
+        this.showStoredResult(item, -1);
+        this.track('history_load', { index, planId: item.planId, sceneKey: item.sceneKey });
+        wx.showToast({
+            title: '已回填历史记录',
+            icon: 'none'
+        });
+    },
+
+    showStoredResult(item, presetIndex) {
         this.draftSceneKey = item.sceneKey;
         this.visibleRiskResult = null;
         this.setData({
@@ -810,11 +824,12 @@ Page({
             frameRateIndex: this.getFrameRateIndex(Number(item.frameRate)),
             interval: Number(item.interval).toFixed(2),
             totalFrames: Math.round(Number(item.totalFrames)),
-            selectedPresetIndex: null,
-            selectedPreset: null,
+            selectedPresetIndex: presetIndex < 0 ? null : presetIndex,
+            selectedPreset: this.data.presets[presetIndex] || null,
             conflict: null,
             riskAcknowledged: false,
             lastResult: item,
+            planNameDraft: null,
             inputHint: '',
             riskWarnings: this.getRiskWarnings(item),
             calculatedFields: item.calculatedFields || this.getDefaultHistoryCalculatedFields(),
@@ -822,11 +837,6 @@ Page({
             showResetButton: true
         }, () => this.observeRiskPanel());
         this.resetUserInputs();
-        this.track('history_load', { index, planId: item.planId, sceneKey: item.sceneKey });
-        wx.showToast({
-            title: '已回填历史记录',
-            icon: 'none'
-        });
     },
 
     getFrameRateIndex(frameRate) {
@@ -865,6 +875,52 @@ Page({
         if (!result) return;
         this.trackPlanUse(result, 'use_plan');
         wx.showToast({ title: '已使用方案', icon: 'success' });
+    },
+
+    openPlanName() {
+        if (this.data.lastResult && this.data.planNameDraft === null) this.setData({ planNameDraft: '' });
+    },
+
+    editPlanName(e) {
+        if (this.data.planNameDraft !== null) this.setData({ planNameDraft: e.detail.value });
+    },
+
+    cancelPlanSave() {
+        this.setData({ planNameDraft: null });
+    },
+
+    saveCurrentPlan() {
+        const { lastResult, planNameDraft } = this.data;
+        if (!lastResult || planNameDraft === null) return;
+        const name = normalizeName(planNameDraft);
+        if (!name) {
+            wx.showToast({ title: '请输入 1–40 字的计划名称', icon: 'none' });
+            return;
+        }
+        try {
+            if (!saveLocalPlan(name, lastResult)) {
+                wx.showToast({ title: '方案无法保存，请重新计算', icon: 'none' });
+                return;
+            }
+        } catch {
+            wx.showToast({ title: '保存失败，请重试', icon: 'none' });
+            return;
+        }
+        this.cancelPlanSave();
+        this.trackPlanUse(lastResult, 'save_plan');
+        wx.showToast({ title: '已保存，可在清单查看', icon: 'none' });
+    },
+
+    restoreLocalPlan() {
+        const app = typeof getApp === 'function' && getApp();
+        const snapshot = app?.pendingLocalPlan;
+        if (!snapshot) return;
+        app.pendingLocalPlan = null;
+        const presetIndex = this.data.presets.findIndex(preset => preset.sceneKey === snapshot.sceneKey);
+        this.showStoredResult(snapshot, presetIndex);
+        this.revealPresetResult();
+        this.trackPlanUse(snapshot, 'reuse_plan');
+        wx.showToast({ title: '已载入拍摄计划', icon: 'none' });
     },
 
     copyResult(e) {
@@ -1341,6 +1397,7 @@ Page({
         this.showPendingShare();
         this.track('page_view');
         this.showCampaignScene();
+        this.restoreLocalPlan();
         this.observeRiskPanel();
     },
 

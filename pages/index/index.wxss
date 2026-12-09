@@ -477,6 +477,19 @@ button {
     margin: 0;
 }
 
+.plan-save-form {
+    margin-top: 10px;
+}
+
+.plan-save-form input {
+    min-height: 40px;
+    padding: 0 10px;
+    box-sizing: border-box;
+    border-radius: 5px;
+    background-color: #202e2a;
+    color: #ffffff;
+}
+
 .use-plan-button {
     background-color: #a5e5d6;
     color: #183a31;
