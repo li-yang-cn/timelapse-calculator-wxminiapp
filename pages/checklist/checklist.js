@@ -3,7 +3,11 @@ const { trackPage } = require('../../utils/events');
 const { CALCULATOR_PATH } = require('../../utils/entry');
 const { readLocalPlan } = require('../../utils/local-plan');
 
-const STORAGE_KEY = 'plannedEventChecklist';
+const LEGACY_CHECKLIST_KEY = 'plannedEventChecklist';
+const CHECKLIST_PLAN_KEY = 'shootingChecklistPlan';
+const CHECKLIST_MIGRATED_KEY = 'plannedEventChecklistMigrated';
+const CHECKLIST_PLAN_ID = 'plan_legacy_checklist';
+const CHECKLIST_PLAN_VERSION = 1;
 
 const DEFAULT_CHECKLIST = [{
         type: '拍摄设备',
@@ -154,7 +158,7 @@ function normalizeChecklist(checklist) {
         };
         const items = Array.isArray(safeGroup.items) ? safeGroup.items : [];
         return {
-            type: safeGroup.type || fallback.type,
+            type: typeof safeGroup.type === 'string' && safeGroup.type.trim() ? safeGroup.type : fallback.type,
             items: items.filter((item) => {
                 return item && typeof item.text === 'string' && item.text.trim();
             }).map((item) => {
@@ -171,10 +175,6 @@ function normalizeChecklist(checklist) {
             isEmpty: group.items.length === 0
         });
     });
-}
-
-function normalizeStoredData(stored) {
-    return isPlainObject(stored) ? stored : {};
 }
 
 function getSelectedCategoryName(categoryNames, selectedCategoryIndex) {
@@ -194,11 +194,56 @@ function serializeChecklist(checklist) {
     });
 }
 
+function createChecklistPlan(name, date, checklist) {
+    return {
+        schemaVersion: CHECKLIST_PLAN_VERSION,
+        planId: CHECKLIST_PLAN_ID,
+        name: typeof name === 'string' ? name : '',
+        date: typeof date === 'string' ? date : '',
+        snapshot: null,
+        checklist: serializeChecklist(checklist)
+    };
+}
+
+function readChecklistPlan() {
+    const plan = wx.getStorageSync(CHECKLIST_PLAN_KEY);
+    if (plan == null || plan === '') return null;
+    if (plan.schemaVersion !== CHECKLIST_PLAN_VERSION || plan.planId !== CHECKLIST_PLAN_ID ||
+        typeof plan.name !== 'string' || typeof plan.date !== 'string' || plan.snapshot !== null ||
+        !Array.isArray(plan.checklist) || !plan.checklist.every(group =>
+            group && typeof group.type === 'string' && group.type.trim() &&
+            Array.isArray(group.items) && group.items.every(item =>
+                item && typeof item.text === 'string' && item.text.trim() && typeof item.checked === 'boolean'
+            )
+        )) {
+        throw new Error('Invalid shooting checklist plan');
+    }
+    return createChecklistPlan(plan.name, plan.date, plan.checklist);
+}
+
+function loadChecklistPlan() {
+    if (wx.getStorageSync(CHECKLIST_MIGRATED_KEY) === true) {
+        const plan = readChecklistPlan();
+        if (!plan) throw new Error('Missing migrated shooting checklist plan');
+        return { plan, toMigrate: null };
+    }
+
+    const legacy = wx.getStorageSync(LEGACY_CHECKLIST_KEY);
+    if (isPlainObject(legacy) &&
+        (typeof legacy.eventName === 'string' || typeof legacy.eventDate === 'string' || Array.isArray(legacy.checklist))) {
+        const plan = createChecklistPlan(legacy.eventName, legacy.eventDate, legacy.checklist);
+        return { plan, toMigrate: plan };
+    }
+    return { plan: readChecklistPlan(), toMigrate: null };
+}
+
 Page({
     data: {
         storageNotice: '拍摄计划和清单仅保存在当前设备。清理缓存、删除小程序或更换设备后，数据可能丢失。',
         savedPlan: null,
         savedPlanUnavailable: false,
+        checklistReady: false,
+        checklistStorageError: '',
         eventName: '',
         eventDate: '',
         checklist: cloneChecklist(DEFAULT_CHECKLIST),
@@ -246,34 +291,80 @@ Page({
     },
 
     loadChecklist() {
+        let state;
         try {
-            const stored = normalizeStoredData(wx.getStorageSync(STORAGE_KEY));
-            const checklist = normalizeChecklist(stored.checklist);
-            const categoryNames = checklist.map((group) => group.type);
-            const selectedCategoryIndex = 0;
+            state = loadChecklistPlan();
+        } catch {
             this.setData({
-                eventName: stored.eventName || '',
-                eventDate: stored.eventDate || '',
-                checklist,
-                categoryNames,
-                selectedCategoryIndex,
-                selectedCategoryName: getSelectedCategoryName(categoryNames, selectedCategoryIndex),
+                checklistStorageError: '暂时无法读取清单计划，请重试。',
                 pageTopPadding: getPageTopPadding()
             });
-        } catch (e) {
-            log.error(e);
+            return;
+        }
+
+        const { plan, toMigrate } = state;
+        this.checklistToMigrate = toMigrate;
+        const checklist = normalizeChecklist(plan?.checklist);
+        const categoryNames = checklist.map((group) => group.type);
+        this.setData({
+            checklistReady: true,
+            eventName: plan?.name || '',
+            eventDate: plan?.date || '',
+            checklist,
+            categoryNames,
+            selectedCategoryIndex: 0,
+            selectedCategoryName: getSelectedCategoryName(categoryNames, 0),
+            pageTopPadding: getPageTopPadding()
+        });
+        this.retryChecklistStorage();
+    },
+
+    finishChecklistMigration() {
+        const plan = this.checklistToMigrate;
+        if (!plan) return;
+
+        wx.setStorageSync(CHECKLIST_PLAN_KEY, plan);
+        if (JSON.stringify(readChecklistPlan()) !== JSON.stringify(plan)) {
+            throw new Error('Shooting checklist plan read-back mismatch');
+        }
+        wx.setStorageSync(CHECKLIST_MIGRATED_KEY, true);
+        if (wx.getStorageSync(CHECKLIST_MIGRATED_KEY) !== true) {
+            throw new Error('Shooting checklist migration marker was not saved');
+        }
+        this.checklistToMigrate = null;
+    },
+
+    retryChecklistStorage() {
+        if (!this.data.checklistReady) {
+            this.loadChecklist();
+            return;
+        }
+        if (this.checklistDirty) {
+            this.saveChecklist();
+            return;
+        }
+        try {
+            this.finishChecklistMigration();
+            this.setData({ checklistStorageError: '' });
+        } catch {
+            this.setData({ checklistStorageError: '旧清单仍可查看，迁移未完成，请重试。' });
         }
     },
 
     saveChecklist() {
+        this.checklistDirty = true;
         try {
-            wx.setStorageSync(STORAGE_KEY, {
-                eventName: this.data.eventName,
-                eventDate: this.data.eventDate,
-                checklist: serializeChecklist(this.data.checklist)
-            });
-        } catch (e) {
-            log.error(e);
+            this.finishChecklistMigration();
+            const { eventName, eventDate, checklist } = this.data;
+            wx.setStorageSync(CHECKLIST_PLAN_KEY, createChecklistPlan(eventName, eventDate, checklist));
+            if (this.removeLegacyChecklist) {
+                wx.removeStorageSync(LEGACY_CHECKLIST_KEY);
+                this.removeLegacyChecklist = false;
+            }
+            this.checklistDirty = false;
+            this.setData({ checklistStorageError: '' });
+        } catch {
+            this.setData({ checklistStorageError: '清单计划保存失败，当前编辑仍在此页，请重试。' });
             wx.showToast({
                 title: '保存失败，请稍后重试',
                 icon: 'none'
@@ -438,11 +529,7 @@ Page({
                 if (!res.confirm) {
                     return;
                 }
-                try {
-                    wx.removeStorageSync(STORAGE_KEY);
-                } catch (e) {
-                    log.error(e);
-                }
+                this.removeLegacyChecklist = true;
                 const checklist = cloneChecklist(DEFAULT_CHECKLIST);
                 const categoryNames = checklist.map((group) => group.type);
                 const selectedCategoryIndex = 0;
@@ -454,6 +541,8 @@ Page({
                     selectedCategoryIndex,
                     selectedCategoryName: getSelectedCategoryName(categoryNames, selectedCategoryIndex),
                     newItemText: ''
+                }, () => {
+                    this.saveChecklist();
                 });
             }
         });

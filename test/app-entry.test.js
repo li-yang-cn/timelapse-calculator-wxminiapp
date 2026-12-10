@@ -976,3 +976,38 @@ test('D18 retains the draft and previous plan through failed storage and retries
   assert.equal(list.data.savedPlanUnavailable, true);
   assert.equal(list.data.savedPlan, null);
 });
+
+test('D19 migrates through the checklist tab and preserves calculator history and the saved result', t => {
+  const markup = fs.readFileSync(path.join(__dirname, '../pages/checklist/checklist.wxml'), 'utf8');
+  assert.match(markup, /bindtap="retryChecklistStorage"/);
+  assert.match(markup, /value="{{eventName}}" bindinput="eventNameChange"/);
+  const first = launchApp(t);
+  first.app.onLaunch({ path: INDEX });
+  const calculator = first.loadPage(INDEX);
+  calculator.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  calculator.openPlanName();
+  calculator.editPlanName({ detail: { value: '试拍参数' } });
+  calculator.saveCurrentPlan();
+  first.storage.set('plannedEventChecklist', {
+    eventName: '测试活动',
+    eventDate: '2026-12-12',
+    checklist: [{ type: '设备', items: [{ text: '备用电池', checked: true }] }]
+  });
+  const history = structuredClone(first.storage.get('calculationHistory'));
+  const saved = structuredClone(first.storage.get('savedShootingPlan'));
+  assert.ok(history.length);
+  assert.ok(saved);
+
+  const restarted = launchApp(t, { storage: structuredClone(first.storage) });
+  restarted.app.onLaunch({ path: INDEX });
+  const checklist = restarted.loadPage(CHECKLIST);
+  checklist.onShow();
+  assert.equal(checklist.data.eventName, '测试活动');
+  assert.equal(checklist.data.eventDate, '2026-12-12');
+  assert.deepEqual(checklist.data.checklist[0].items, [{ text: '备用电池', checked: true }]);
+  assert.deepEqual(checklist.data.savedPlan, { name: saved.name, snapshot: saved.snapshot });
+  assert.equal(restarted.storage.get('plannedEventChecklistMigrated'), true);
+  assert.deepEqual(restarted.storage.get('calculationHistory'), history);
+  assert.deepEqual(restarted.storage.get('savedShootingPlan'), saved);
+  assert.doesNotMatch(restarted.messages.join(' '), /测试活动|备用电池/);
+});
