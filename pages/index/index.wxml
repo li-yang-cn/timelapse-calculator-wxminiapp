@@ -101,7 +101,7 @@
             <label for="plan-name">计划名称</label>
             <input id="plan-name" value="{{planNameDraft}}" maxlength="{{planNameLimit}}"
                 placeholder="例如：周末日落" bindinput="editPlanName" confirm-type="done" bindconfirm="saveCurrentPlan" />
-            <view class="result-note">本机保留最近保存的一份拍摄计划，可在清单页载入。</view>
+            <view class="result-note">计划保存在本机，可在「清单」编辑或再次使用。</view>
             <view class="result-actions">
                 <button class="use-plan-button" bindtap="saveCurrentPlan">保存计划</button>
                 <button bindtap="cancelPlanSave">取消</button>

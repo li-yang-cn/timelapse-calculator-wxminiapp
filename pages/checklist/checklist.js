@@ -1,7 +1,9 @@
 var log = require('../../utils/logs/logs')
 const { trackPage } = require('../../utils/events');
 const { CALCULATOR_PATH } = require('../../utils/entry');
-const { readLocalPlan } = require('../../utils/local-plan');
+const {
+    PLAN_NAME_LIMIT, normalizeName, isPlanDate, readLocalPlans, updateLocalPlan, deleteLocalPlan
+} = require('../../utils/local-plan');
 
 const LEGACY_CHECKLIST_KEY = 'plannedEventChecklist';
 const CHECKLIST_PLAN_KEY = 'shootingChecklistPlan';
@@ -240,8 +242,10 @@ function loadChecklistPlan() {
 Page({
     data: {
         storageNotice: '拍摄计划和清单仅保存在当前设备。清理缓存、删除小程序或更换设备后，数据可能丢失。',
-        savedPlan: null,
-        savedPlanUnavailable: false,
+        savedPlans: [],
+        savedPlansUnavailable: false,
+        planDraft: null,
+        planNameLimit: PLAN_NAME_LIMIT,
         checklistReady: false,
         checklistStorageError: '',
         eventName: '',
@@ -264,20 +268,93 @@ Page({
 
     onShow() {
         trackPage(this, 'checklist');
-        this.loadSavedPlan();
+        this.loadSavedPlans();
     },
 
-    loadSavedPlan() {
+    loadSavedPlans() {
         try {
-            this.setData({ savedPlan: readLocalPlan(), savedPlanUnavailable: false });
+            const savedPlans = readLocalPlans();
+            const draft = this.data.planDraft;
+            this.setData({
+                savedPlans,
+                savedPlansUnavailable: false,
+                planDraft: savedPlans.some(plan => plan.id === draft?.id) ? draft : null
+            });
         } catch {
-            this.setData({ savedPlan: null, savedPlanUnavailable: true });
+            this.setData({ savedPlans: [], savedPlansUnavailable: true });
         }
     },
 
-    reuseSavedPlan() {
+    editSavedPlan(e) {
+        const plan = this.data.savedPlans.find(plan => plan.id === e.currentTarget.dataset.planId);
+        if (!plan || this.data.planDraft) return;
+        this.setData({ planDraft: { id: plan.id, name: plan.name, date: plan.date } });
+    },
+
+    editSavedPlanName(e) {
+        if (this.data.planDraft) this.setData({ planDraft: { ...this.data.planDraft, name: e.detail.value } });
+    },
+
+    editSavedPlanDate(e) {
+        if (this.data.planDraft) this.setData({ planDraft: { ...this.data.planDraft, date: e.detail.value } });
+    },
+
+    clearSavedPlanDate() {
+        if (this.data.planDraft) this.setData({ planDraft: { ...this.data.planDraft, date: '' } });
+    },
+
+    cancelSavedPlanEdit() {
+        this.setData({ planDraft: null });
+    },
+
+    saveSavedPlanEdit() {
+        const draft = this.data.planDraft;
+        if (!draft) return;
+        if (!normalizeName(draft.name)) {
+            wx.showToast({ title: '请输入 1–40 字的计划名称', icon: 'none' });
+            return;
+        }
+        if (!isPlanDate(draft.date)) {
+            wx.showToast({ title: '请选择有效日期', icon: 'none' });
+            return;
+        }
+        try {
+            const savedPlans = updateLocalPlan(draft.id, draft.name, draft.date);
+            if (!savedPlans) {
+                this.loadSavedPlans();
+                wx.showToast({ title: '此计划已删除', icon: 'none' });
+                return;
+            }
+            this.setData({ savedPlans, planDraft: null });
+        } catch {
+            wx.showToast({ title: '保存失败，请重试', icon: 'none' });
+        }
+    },
+
+    confirmDeleteSavedPlan(e) {
+        const plan = this.data.savedPlans.find(plan => plan.id === e.currentTarget.dataset.planId);
+        if (!plan) return;
+        wx.showModal({
+            title: '删除拍摄计划',
+            content: `确认删除“${plan.name}”？`,
+            confirmText: '删除',
+            success: ({ confirm }) => {
+                if (!confirm) return;
+                try {
+                    const savedPlans = deleteLocalPlan(plan.id);
+                    const draft = this.data.planDraft;
+                    this.setData({ savedPlans, planDraft: draft?.id === plan.id ? null : draft });
+                } catch {
+                    wx.showToast({ title: '删除失败，请重试', icon: 'none' });
+                }
+            }
+        });
+    },
+
+    reuseSavedPlan(e) {
         const app = getApp();
-        const snapshot = this.data.savedPlan?.snapshot;
+        const plan = this.data.savedPlans.find(plan => plan.id === e.currentTarget.dataset.planId);
+        const snapshot = plan?.snapshot;
         if (!snapshot || app.pendingLocalPlan) return;
         app.pendingLocalPlan = snapshot;
         wx.switchTab({

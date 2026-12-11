@@ -6,16 +6,40 @@
 
     <view class="section">
         <view class="section-title">已保存的拍摄计划</view>
-        <block wx:if="{{savedPlan}}">
-            <view class="saved-plan-name">{{savedPlan.name}}</view>
-            <view class="saved-plan-summary">每隔 {{savedPlan.snapshot.interval}} 秒拍一张，共 {{savedPlan.snapshot.totalFrames}} 张</view>
-            <button bindtap="reuseSavedPlan">再次使用</button>
-        </block>
-        <block wx:elif="{{savedPlanUnavailable}}">
+        <block wx:if="{{savedPlansUnavailable}}">
             <view class="empty-list">暂时无法读取拍摄计划。</view>
-            <button bindtap="loadSavedPlan">重试</button>
+            <button bindtap="loadSavedPlans">重试</button>
         </block>
-        <view wx:else class="empty-list">在计算器生成结果后，即可保存拍摄计划。</view>
+        <view wx:elif="{{!savedPlans.length}}" class="empty-list">在计算器生成结果后，即可保存拍摄计划。</view>
+        <block wx:else>
+            <view class="saved-plan" wx:for="{{savedPlans}}" wx:for-item="plan" wx:key="id">
+                <view class="saved-plan-name">{{plan.name}}</view>
+                <view class="saved-plan-summary">{{plan.date || '未安排日期'}}</view>
+                <view class="saved-plan-summary">每隔 {{plan.snapshot.interval}} 秒拍一张，共 {{plan.snapshot.totalFrames}} 张</view>
+                <block wx:if="{{planDraft && planDraft.id === plan.id}}">
+                    <view class="form-row">
+                        <view class="form-label">名称</view>
+                        <input class="text-input" value="{{planDraft.name}}" maxlength="{{planNameLimit}}" bindinput="editSavedPlanName" />
+                    </view>
+                    <view class="form-row">
+                        <view class="form-label">日期</view>
+                        <picker class="field-picker" mode="date" value="{{planDraft.date}}" bindchange="editSavedPlanDate">
+                            <view class="date-picker">{{planDraft.date || '选择日期'}}</view>
+                        </picker>
+                        <button wx:if="{{planDraft.date}}" class="plan-button" bindtap="clearSavedPlanDate">清除日期</button>
+                    </view>
+                    <view class="plan-actions">
+                        <button class="plan-button" bindtap="saveSavedPlanEdit">保存修改</button>
+                        <button class="plan-button" bindtap="cancelSavedPlanEdit">取消编辑</button>
+                    </view>
+                </block>
+                <view wx:else class="plan-actions">
+                    <button class="plan-button" data-plan-id="{{plan.id}}" bindtap="reuseSavedPlan">再次使用</button>
+                    <button class="plan-button" data-plan-id="{{plan.id}}" bindtap="editSavedPlan" disabled="{{!!planDraft}}">编辑</button>
+                    <button class="plan-button" data-plan-id="{{plan.id}}" bindtap="confirmDeleteSavedPlan">删除</button>
+                </view>
+            </view>
+        </block>
     </view>
 
     <view wx:if="{{checklistStorageError}}" class="section">

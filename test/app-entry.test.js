@@ -11,6 +11,7 @@ const CHECKLIST = 'pages/checklist/checklist';
 const INSTRUCTIONS = 'pages/instructions/instructions';
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
 const FIRST_SOURCE_KEY = 'growthFirstSource';
+const SAVED_PLANS_KEY = 'savedShootingPlan';
 const TUTORIAL = { channel: 'tutorial', campaign: 'sunset' };
 const PHOTO_CLUB = { channel: 'photo_club', campaign: 'sunset_walk' };
 const UNKNOWN = { channel: 'unknown' };
@@ -47,6 +48,10 @@ function campaignLaunch(source) {
   assert.equal(entryUrl.search, `?${query}`);
   assert.ok(checklist.some(item => item.includes('plan_effective_use')));
   return { path: page, scene: 1007, query: Object.fromEntries(entryUrl.searchParams) };
+}
+
+function savedPlanTap(plan) {
+  return { currentTarget: { dataset: { planId: plan.id } } };
 }
 
 // miniapp-minitor 通过固定前缀取出 JSON，不要求新字段。
@@ -849,7 +854,7 @@ test('D18 saves a named result and reuses it from the checklist after a cold sta
   assert.match(calculator, /bindtap="openPlanName"/);
   assert.match(calculator, /bindinput="editPlanName"/);
   assert.match(calculator, /bindtap="saveCurrentPlan"/);
-  assert.match(checklist, /{{savedPlan.name}}/);
+  assert.match(checklist, /{{plan.name}}/);
   assert.match(checklist, /bindtap="reuseSavedPlan"/);
 
   const first = launchApp(t);
@@ -858,7 +863,7 @@ test('D18 saves a named result and reuses it from the checklist after a cold sta
   index.onShow();
   const list = first.loadPage(CHECKLIST);
   list.onShow();
-  assert.equal(list.data.savedPlan, null);
+  assert.deepEqual(list.data.savedPlans, []);
   index.applyPreset({ currentTarget: { dataset: { index: 1 } } });
   index.openPlanName();
   index.editPlanName({ detail: { value: '  周末日落  ' } });
@@ -877,14 +882,16 @@ test('D18 saves a named result and reuses it from the checklist after a cold sta
   restored.onHide();
   const reopenedList = restarted.loadPage(CHECKLIST);
   reopenedList.onShow();
-  assert.deepEqual(reopenedList.data.savedPlan, { name: '周末日落', snapshot: expected });
+  const [savedPlan] = reopenedList.data.savedPlans;
+  assert.equal(savedPlan.name, '周末日落');
+  assert.deepEqual(savedPlan.snapshot, expected);
   const history = structuredClone(restarted.storage.get('calculationHistory'));
   wx.switchTab = ({ url }) => {
     assert.ok(appConfig.tabBar.list.some(tab => url === `/${tab.pagePath}`));
     assert.equal(url, `/${INDEX}`);
     restored.onShow();
   };
-  reopenedList.reuseSavedPlan();
+  reopenedList.reuseSavedPlan(savedPlanTap(savedPlan));
   assert.deepEqual(restored.data.lastResult, expected);
   assert.equal(restored.data.interval, '14.40');
   assert.equal(restored.data.totalFrames, 375);
@@ -953,28 +960,30 @@ test('D18 retains the draft and previous plan through failed storage and retries
     return getStorage(key);
   };
   list.onShow();
-  assert.equal(list.data.savedPlanUnavailable, true);
-  assert.equal(list.data.savedPlan, null);
+  assert.equal(list.data.savedPlansUnavailable, true);
+  assert.deepEqual(list.data.savedPlans, []);
   wx.getStorageSync = getStorage;
-  list.loadSavedPlan();
-  assert.equal(list.data.savedPlanUnavailable, false);
-  assert.deepEqual(list.data.savedPlan, { name: '第二次', snapshot: result });
+  list.loadSavedPlans();
+  assert.equal(list.data.savedPlansUnavailable, false);
+  const [savedPlan] = list.data.savedPlans;
+  assert.equal(savedPlan.name, '第二次');
+  assert.deepEqual(savedPlan.snapshot, result);
 
   wx.switchTab = ({ fail }) => fail();
   index.reset();
-  list.reuseSavedPlan();
+  list.reuseSavedPlan(savedPlanTap(savedPlan));
   assert.match(toast.mock.calls.at(-1).arguments[0].title, /未能打开/);
   index.onShow();
   assert.equal(index.data.lastResult, null);
 
   wx.switchTab = () => index.onShow();
-  list.reuseSavedPlan();
+  list.reuseSavedPlan(savedPlanTap(savedPlan));
   assert.deepEqual(index.data.lastResult, result);
   assert.equal(index.data.totalFrames, 251);
-  storage.set('savedShootingPlan', { ...storage.get('savedShootingPlan'), schemaVersion: 2 });
+  storage.set('savedShootingPlan', { ...storage.get('savedShootingPlan'), schemaVersion: 99 });
   list.onShow();
-  assert.equal(list.data.savedPlanUnavailable, true);
-  assert.equal(list.data.savedPlan, null);
+  assert.equal(list.data.savedPlansUnavailable, true);
+  assert.deepEqual(list.data.savedPlans, []);
 });
 
 test('D19 migrates through the checklist tab and preserves calculator history and the saved result', t => {
@@ -1005,9 +1014,167 @@ test('D19 migrates through the checklist tab and preserves calculator history an
   assert.equal(checklist.data.eventName, '测试活动');
   assert.equal(checklist.data.eventDate, '2026-12-12');
   assert.deepEqual(checklist.data.checklist[0].items, [{ text: '备用电池', checked: true }]);
-  assert.deepEqual(checklist.data.savedPlan, { name: saved.name, snapshot: saved.snapshot });
+  assert.deepEqual(checklist.data.savedPlans, saved.plans);
   assert.equal(restarted.storage.get('plannedEventChecklistMigrated'), true);
   assert.deepEqual(restarted.storage.get('calculationHistory'), history);
   assert.deepEqual(restarted.storage.get('savedShootingPlan'), saved);
   assert.doesNotMatch(restarted.messages.join(' '), /测试活动|备用电池/);
+});
+
+test('D20 saves separate plans, persists name and date edits, and deletes only the confirmed plan', t => {
+  const markup = fs.readFileSync(path.join(__dirname, '../pages/checklist/checklist.wxml'), 'utf8');
+  assert.match(markup, /wx:for="{{savedPlans}}"[^>]+wx:key="id"/);
+  assert.match(markup, /mode="date"[^>]+bindchange="editSavedPlanDate"/);
+  assert.match(markup, /bindtap="saveSavedPlanEdit"/);
+  for (const handler of ['reuseSavedPlan', 'editSavedPlan', 'confirmDeleteSavedPlan']) {
+    assert.ok(markup.includes('data-plan-id="{{plan.id}}" bindtap="' + handler + '"'));
+  }
+
+  const first = launchApp(t);
+  first.app.onLaunch({ path: INDEX });
+  const index = first.loadPage(INDEX);
+  for (const preset of [1, 0]) {
+    index.applyPreset({ currentTarget: { dataset: { index: preset } } });
+    index.openPlanName();
+    index.editPlanName({ detail: { value: '周末试拍' } });
+    index.saveCurrentPlan();
+  }
+  const list = first.loadPage(CHECKLIST);
+  list.onShow();
+  const [clouds, sunset] = list.data.savedPlans;
+  assert.equal(list.data.savedPlans.length, 2);
+  assert.notEqual(clouds.id, sunset.id);
+  assert.deepEqual([clouds.snapshot.interval, sunset.snapshot.interval], [12, 14.4]);
+  list.editSavedPlan(savedPlanTap(sunset));
+  list.editSavedPlanName({ detail: { value: ' 周末日落 ' } });
+  list.editSavedPlanDate({ detail: { value: '2026-12-14' } });
+  list.saveSavedPlanEdit();
+  assert.equal(list.data.planDraft, null);
+  const updatedSunset = { ...sunset, name: '周末日落', date: '2026-12-14' };
+  assert.deepEqual(list.data.savedPlans, [clouds, updatedSunset]);
+  assert.doesNotMatch(first.messages.join(' '), /周末试拍|周末日落|2026-12-14/);
+
+  const reopened = launchApp(t, { storage: structuredClone(first.storage) });
+  reopened.app.onLaunch({ path: INDEX });
+  const restoredList = reopened.loadPage(CHECKLIST);
+  restoredList.onShow();
+  assert.deepEqual(restoredList.data.savedPlans, [clouds, updatedSunset]);
+  const calculator = reopened.loadPage(INDEX);
+  wx.switchTab = ({ url }) => {
+    assert.equal(url, `/${INDEX}`);
+    calculator.onShow();
+  };
+  restoredList.reuseSavedPlan(savedPlanTap(updatedSunset));
+  assert.deepEqual(calculator.data.lastResult, sunset.snapshot);
+
+  restoredList.onShow();
+  wx.showModal = ({ content, success }) => {
+    assert.match(content, /周末日落/);
+    success({ confirm: false, cancel: true });
+  };
+  restoredList.confirmDeleteSavedPlan(savedPlanTap(updatedSunset));
+  assert.deepEqual(restoredList.data.savedPlans, [clouds, updatedSunset]);
+  wx.showModal = ({ success }) => success({ confirm: true });
+  restoredList.confirmDeleteSavedPlan(savedPlanTap(updatedSunset));
+  assert.deepEqual(restoredList.data.savedPlans, [clouds]);
+  assert.deepEqual(reopened.storage.get('calculationHistory'), first.storage.get('calculationHistory'));
+
+  const restarted = launchApp(t, { storage: structuredClone(reopened.storage) });
+  restarted.app.onLaunch({ path: INDEX });
+  const restartedList = restarted.loadPage(CHECKLIST);
+  restartedList.onShow();
+  assert.deepEqual(restartedList.data.savedPlans, [clouds]);
+});
+
+test('D20 reads a D18 plan without rewriting storage and preserves it when adding or editing plans', t => {
+  const { app, loadPage, storage } = launchApp(t);
+  app.onLaunch({ path: INDEX });
+  const index = loadPage(INDEX);
+  index.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  const legacy = { schemaVersion: 1, name: '旧拍摄方案', snapshot: structuredClone(index.data.lastResult) };
+  storage.set(SAVED_PLANS_KEY, legacy);
+  const list = loadPage(CHECKLIST);
+  list.onShow();
+  const [oldPlan] = list.data.savedPlans;
+  assert.equal(oldPlan.name, legacy.name);
+  assert.equal(oldPlan.date, '');
+  assert.deepEqual(oldPlan.snapshot, legacy.snapshot);
+  assert.deepEqual(storage.get(SAVED_PLANS_KEY), legacy);
+
+  index.openPlanName();
+  index.editPlanName({ detail: { value: legacy.name } });
+  index.saveCurrentPlan();
+  list.onShow();
+  const [newPlan, retainedPlan] = list.data.savedPlans;
+  assert.notEqual(newPlan.id, oldPlan.id);
+  assert.deepEqual(newPlan.snapshot, oldPlan.snapshot);
+  assert.deepEqual(retainedPlan, oldPlan);
+  list.editSavedPlan(savedPlanTap(oldPlan));
+  list.editSavedPlanDate({ detail: { value: '2028-02-29' } });
+  list.saveSavedPlanEdit();
+  list.editSavedPlan(savedPlanTap(oldPlan));
+  list.clearSavedPlanDate();
+  list.saveSavedPlanEdit();
+  assert.deepEqual(storage.get(SAVED_PLANS_KEY).plans, [newPlan, oldPlan]);
+});
+
+test('D20 retains edits on storage failure and refuses to overwrite unreadable plan data', t => {
+  const { app, loadPage, storage } = launchApp(t);
+  app.onLaunch({ path: INDEX });
+  const index = loadPage(INDEX);
+  index.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  index.openPlanName();
+  index.editPlanName({ detail: { value: '测试计划' } });
+  index.saveCurrentPlan();
+  const list = loadPage(CHECKLIST);
+  list.onShow();
+  const [plan] = list.data.savedPlans;
+  const previous = structuredClone(storage.get(SAVED_PLANS_KEY));
+  const toast = t.mock.method(wx, 'showToast');
+  list.editSavedPlan(savedPlanTap(plan));
+  list.editSavedPlanName({ detail: { value: '  ' } });
+  list.saveSavedPlanEdit();
+  assert.match(toast.mock.calls.at(-1).arguments[0].title, /计划名称/);
+  list.editSavedPlanName({ detail: { value: '改期试拍' } });
+  list.editSavedPlanDate({ detail: { value: '2027-02-29' } });
+  list.saveSavedPlanEdit();
+  assert.match(toast.mock.calls.at(-1).arguments[0].title, /有效日期/);
+  list.editSavedPlanDate({ detail: { value: '2026-12-15' } });
+
+  const setStorage = wx.setStorageSync;
+  wx.setStorageSync = (key, value) => {
+    if (key === SAVED_PLANS_KEY) throw new Error('simulated write failure');
+    setStorage(key, value);
+  };
+  list.saveSavedPlanEdit();
+  assert.match(toast.mock.calls.at(-1).arguments[0].title, /保存失败/);
+  assert.deepEqual(list.data.planDraft, { id: plan.id, name: '改期试拍', date: '2026-12-15' });
+  assert.deepEqual(storage.get(SAVED_PLANS_KEY), previous);
+  wx.setStorageSync = setStorage;
+  list.saveSavedPlanEdit();
+  assert.equal(list.data.savedPlans[0].name, '改期试拍');
+  list.editSavedPlan(savedPlanTap(plan));
+  list.editSavedPlanName({ detail: { value: '放弃的草稿' } });
+  list.cancelSavedPlanEdit();
+  assert.equal(list.data.savedPlans[0].name, '改期试拍');
+
+  wx.showModal = ({ success }) => success({ confirm: true });
+  wx.setStorageSync = () => { throw new Error('simulated delete failure'); };
+  list.confirmDeleteSavedPlan(savedPlanTap(plan));
+  assert.match(toast.mock.calls.at(-1).arguments[0].title, /删除失败/);
+  assert.equal(list.data.savedPlans.length, 1);
+  wx.setStorageSync = setStorage;
+  list.confirmDeleteSavedPlan(savedPlanTap(plan));
+  assert.deepEqual(list.data.savedPlans, []);
+  assert.deepEqual(storage.get(SAVED_PLANS_KEY).plans, []);
+
+  const damaged = { schemaVersion: 2, plans: [plan, plan] };
+  storage.set(SAVED_PLANS_KEY, damaged);
+  list.onShow();
+  assert.equal(list.data.savedPlansUnavailable, true);
+  index.openPlanName();
+  index.editPlanName({ detail: { value: '保留草稿' } });
+  index.saveCurrentPlan();
+  assert.equal(index.data.planNameDraft, '保留草稿');
+  assert.deepEqual(storage.get(SAVED_PLANS_KEY), damaged);
 });

@@ -60,6 +60,35 @@
     overflow-wrap: anywhere;
 }
 
+.saved-plan + .saved-plan {
+    border-top: 1px solid #3a3a3a;
+    margin-top: 24rpx;
+    padding-top: 24rpx;
+}
+
+.saved-plan-name {
+    font-weight: 600;
+}
+
+.saved-plan-summary {
+    font-size: 14px;
+}
+
+.plan-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12rpx;
+    margin-top: 16rpx;
+}
+
+.plan-button {
+    margin: 0;
+    padding: 0 18rpx;
+    min-height: 64rpx;
+    font-size: 13px;
+    line-height: 64rpx;
+}
+
 .form-row {
     display: flex;
     align-items: center;
