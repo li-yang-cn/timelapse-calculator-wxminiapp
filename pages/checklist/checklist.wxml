@@ -37,6 +37,31 @@
                     <button class="plan-button" data-plan-id="{{plan.id}}" bindtap="reuseSavedPlan">再次使用</button>
                     <button class="plan-button" data-plan-id="{{plan.id}}" bindtap="editSavedPlan" disabled="{{!!planDraft}}">编辑</button>
                     <button class="plan-button" data-plan-id="{{plan.id}}" bindtap="confirmDeleteSavedPlan">删除</button>
+                    <button class="plan-button" data-plan-id="{{plan.id}}" bindtap="toggleDeviceChecklist">{{openDeviceChecklistId === plan.id ? '收起设备清单' : '设备清单'}}</button>
+                </view>
+                <view wx:if="{{openDeviceChecklistId === plan.id}}" class="device-checklist">
+                    <block wx:if="{{!plan.deviceChecklist}}">
+                        <view class="saved-plan-summary">选择设备模板</view>
+                        <view class="plan-actions">
+                            <button class="plan-button" data-plan-id="{{plan.id}}" data-device="phone" bindtap="selectDeviceTemplate">手机模板</button>
+                            <button class="plan-button" data-plan-id="{{plan.id}}" data-device="camera" bindtap="selectDeviceTemplate">相机模板</button>
+                        </view>
+                    </block>
+                    <block wx:else>
+                        <view class="saved-plan-summary">{{plan.deviceChecklist.device === 'phone' ? '手机检查项' : '相机检查项'}}</view>
+                        <view wx:if="{{!plan.deviceChecklist.items.length}}" class="empty-list">暂无检查项。</view>
+                        <view class="check-row" wx:for="{{plan.deviceChecklist.items}}" wx:for-item="deviceItem" wx:key="id">
+                            <view class="check-main" data-plan-id="{{plan.id}}" data-item-id="{{deviceItem.id}}" bindtap="toggleDeviceItem">
+                                <view class="checkbox {{deviceItem.checked ? 'checkbox-checked' : ''}}">{{deviceItem.checked ? '✓' : ''}}</view>
+                                <view class="check-text {{deviceItem.checked ? 'check-text-done' : ''}}">{{deviceItem.text}}</view>
+                            </view>
+                            <button class="delete-button" data-plan-id="{{plan.id}}" data-item-id="{{deviceItem.id}}" bindtap="deleteDeviceItem">删除</button>
+                        </view>
+                        <view class="add-row">
+                            <input class="add-input" placeholder="输入检查项" value="{{deviceItemText}}" maxlength="{{deviceItemLimit}}" data-plan-id="{{plan.id}}" bindinput="editDeviceItem" confirm-type="done" bindconfirm="addDeviceItem" />
+                            <button class="add-button" data-plan-id="{{plan.id}}" bindtap="addDeviceItem">添加</button>
+                        </view>
+                    </block>
                 </view>
             </view>
         </block>

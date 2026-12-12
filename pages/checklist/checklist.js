@@ -2,7 +2,8 @@ var log = require('../../utils/logs/logs')
 const { trackPage } = require('../../utils/events');
 const { CALCULATOR_PATH } = require('../../utils/entry');
 const {
-    PLAN_NAME_LIMIT, normalizeName, isPlanDate, readLocalPlans, updateLocalPlan, deleteLocalPlan
+    PLAN_NAME_LIMIT, CHECKLIST_ITEM_LIMIT, normalizeName, isPlanDate, readLocalPlans, updateLocalPlan,
+    deleteLocalPlan, createLocalPlanChecklist, updateLocalPlanChecklist, newChecklistItem
 } = require('../../utils/local-plan');
 
 const LEGACY_CHECKLIST_KEY = 'plannedEventChecklist';
@@ -246,6 +247,9 @@ Page({
         savedPlansUnavailable: false,
         planDraft: null,
         planNameLimit: PLAN_NAME_LIMIT,
+        openDeviceChecklistId: '',
+        deviceItemText: '',
+        deviceItemLimit: CHECKLIST_ITEM_LIMIT,
         checklistReady: false,
         checklistStorageError: '',
         eventName: '',
@@ -274,11 +278,14 @@ Page({
     loadSavedPlans() {
         try {
             const savedPlans = readLocalPlans();
-            const draft = this.data.planDraft;
+            const { planDraft, openDeviceChecklistId, deviceItemText } = this.data;
+            const checklistStillOpen = savedPlans.some(plan => plan.id === openDeviceChecklistId);
             this.setData({
                 savedPlans,
                 savedPlansUnavailable: false,
-                planDraft: savedPlans.some(plan => plan.id === draft?.id) ? draft : null
+                planDraft: savedPlans.some(plan => plan.id === planDraft?.id) ? planDraft : null,
+                openDeviceChecklistId: checklistStillOpen ? openDeviceChecklistId : '',
+                deviceItemText: checklistStillOpen ? deviceItemText : ''
             });
         } catch {
             this.setData({ savedPlans: [], savedPlansUnavailable: true });
@@ -344,11 +351,81 @@ Page({
                     const savedPlans = deleteLocalPlan(plan.id);
                     const draft = this.data.planDraft;
                     this.setData({ savedPlans, planDraft: draft?.id === plan.id ? null : draft });
+                    if (this.data.openDeviceChecklistId === plan.id) {
+                        this.setData({ openDeviceChecklistId: '', deviceItemText: '' });
+                    }
                 } catch {
                     wx.showToast({ title: '删除失败，请重试', icon: 'none' });
                 }
             }
         });
+    },
+
+    toggleDeviceChecklist(e) {
+        const { planId } = e.currentTarget.dataset;
+        const isOpen = this.data.openDeviceChecklistId === planId;
+        this.setData({ openDeviceChecklistId: isOpen ? '' : planId, deviceItemText: '' });
+    },
+
+    selectDeviceTemplate(e) {
+        const { planId, device } = e.currentTarget.dataset;
+        this.saveDeviceChecklist(() => createLocalPlanChecklist(planId, device));
+    },
+
+    editDeviceItem(e) {
+        this.setData({ deviceItemText: e.detail.value });
+    },
+
+    addDeviceItem(e) {
+        const { planId } = e.currentTarget.dataset;
+        const text = this.data.deviceItemText.trim();
+        if (planId !== this.data.openDeviceChecklistId) return;
+        if (!text || text.length > CHECKLIST_ITEM_LIMIT) {
+            wx.showToast({ title: '请输入 1–100 字的检查项', icon: 'none' });
+            return;
+        }
+        this.saveDeviceChecklist(() => updateLocalPlanChecklist(planId, checklist => {
+            if (!checklist) return;
+            return { ...checklist, items: [...checklist.items, newChecklistItem(text)] };
+        }), { deviceItemText: '' });
+    },
+
+    toggleDeviceItem(e) {
+        const { planId, itemId } = e.currentTarget.dataset;
+        this.saveDeviceChecklist(() => updateLocalPlanChecklist(planId, checklist => {
+            const item = checklist?.items.find(item => item.id === itemId);
+            if (!item) return;
+            item.checked = !item.checked;
+            return checklist;
+        }));
+    },
+
+    deleteDeviceItem(e) {
+        const { planId, itemId } = e.currentTarget.dataset;
+        const plan = this.data.savedPlans.find(plan => plan.id === planId);
+        const item = plan?.deviceChecklist?.items.find(item => item.id === itemId);
+        if (!item) return;
+        wx.showModal({
+            title: '删除检查项',
+            content: `确认删除“${item.text}”？`,
+            confirmText: '删除',
+            success: ({ confirm }) => {
+                if (!confirm) return;
+                this.saveDeviceChecklist(() => updateLocalPlanChecklist(planId, checklist => {
+                    if (!checklist?.items.some(item => item.id === itemId)) return;
+                    return { ...checklist, items: checklist.items.filter(item => item.id !== itemId) };
+                }));
+            }
+        });
+    },
+
+    saveDeviceChecklist(save, patch) {
+        try {
+            const savedPlans = save();
+            this.setData({ savedPlans, ...patch });
+        } catch {
+            wx.showToast({ title: '检查项保存失败，请重试', icon: 'none' });
+        }
     },
 
     reuseSavedPlan(e) {

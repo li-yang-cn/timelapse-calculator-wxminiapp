@@ -4,9 +4,45 @@ const { SCENE_KEYS } = require('./util');
 
 const STORAGE_KEY = 'savedShootingPlan';
 const PLAN_NAME_LIMIT = 40;
+const CHECKLIST_ITEM_LIMIT = 100;
 const SCHEMA_VERSION = 2;
 const LEGACY_PLAN_ID = 'local_legacy_plan_1';
 const FIELDS = ['duration', 'finalDuration', 'interval', 'totalFrames'];
+const DEVICE_TEMPLATES = new Map([
+    ['phone', [
+        '手机已充电，移动电源和充电线已准备',
+        '手机夹和三脚架已锁紧',
+        '已清洁摄像头并确认剩余存储空间',
+        '已关闭干扰通知并试拍，确认间隔拍摄可用'
+    ]],
+    ['camera', [
+        '相机电池已充电，备用电池已准备',
+        '镜头和滤镜已清洁，三脚架已锁紧',
+        '存储卡空间足够，备用卡已准备',
+        '已测试机内间隔拍摄或外接快门线'
+    ]]
+]);
+
+function newChecklistItem(text) {
+    return { id: createRuntimeId('item'), text, checked: false };
+}
+
+function normalizeDeviceChecklist(checklist) {
+    if (!DEVICE_TEMPLATES.has(checklist?.device) || !Array.isArray(checklist.items)) {
+        throw new Error('Invalid device checklist');
+    }
+    const ids = new Set();
+    const items = checklist.items.map(item => {
+        const { id, text, checked } = item || {};
+        if (!isRuntimeId(id, 'item') || ids.has(id) || typeof text !== 'string' ||
+            !text.trim() || text.length > CHECKLIST_ITEM_LIMIT || typeof checked !== 'boolean') {
+            throw new Error('Invalid device checklist item');
+        }
+        ids.add(id);
+        return { id, text: text.trim(), checked };
+    });
+    return { device: checklist.device, items };
+}
 
 function normalizeName(value) {
     if (typeof value !== 'string' || value.length > PLAN_NAME_LIMIT) return '';
@@ -78,7 +114,7 @@ function readLocalPlans() {
 
     const ids = new Set();
     return records.map(record => {
-        const { id, name, date, snapshot } = record || {};
+        const { id, name, date, snapshot, deviceChecklist } = record || {};
         const normalizedName = normalizeName(name);
         const normalizedSnapshot = normalizeResult(snapshot);
         if (!isRuntimeId(id, 'local') || ids.has(id) || !normalizedName ||
@@ -86,7 +122,9 @@ function readLocalPlans() {
             throw new Error('Invalid saved shooting plan');
         }
         ids.add(id);
-        return { id, name: normalizedName, date, snapshot: normalizedSnapshot };
+        const plan = { id, name: normalizedName, date, snapshot: normalizedSnapshot };
+        if (deviceChecklist !== undefined) plan.deviceChecklist = normalizeDeviceChecklist(deviceChecklist);
+        return plan;
     });
 }
 
@@ -112,6 +150,28 @@ function deleteLocalPlan(id) {
     return remaining;
 }
 
+function updateLocalPlanChecklist(id, update) {
+    const plans = readLocalPlans();
+    const plan = plans.find(plan => plan.id === id);
+    if (!plan) return plans;
+    const updated = update(plan.deviceChecklist);
+    if (updated) {
+        plan.deviceChecklist = normalizeDeviceChecklist(updated);
+        writeLocalPlans(plans);
+    }
+    return plans;
+}
+
+function createLocalPlanChecklist(id, device) {
+    const template = DEVICE_TEMPLATES.get(device);
+    if (!template) throw new Error('Invalid checklist template');
+    return updateLocalPlanChecklist(id, checklist => {
+        if (checklist) return;
+        return { device, items: template.map(newChecklistItem) };
+    });
+}
+
 module.exports = {
-    PLAN_NAME_LIMIT, normalizeName, isPlanDate, saveLocalPlan, readLocalPlans, updateLocalPlan, deleteLocalPlan
+    PLAN_NAME_LIMIT, CHECKLIST_ITEM_LIMIT, normalizeName, isPlanDate, saveLocalPlan, readLocalPlans,
+    updateLocalPlan, deleteLocalPlan, createLocalPlanChecklist, updateLocalPlanChecklist, newChecklistItem
 };

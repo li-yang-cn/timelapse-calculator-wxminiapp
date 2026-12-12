@@ -89,6 +89,12 @@
     line-height: 64rpx;
 }
 
+.device-checklist {
+    margin-top: 20rpx;
+    padding-top: 20rpx;
+    border-top: 1px solid #3a3a3a;
+}
+
 .form-row {
     display: flex;
     align-items: center;

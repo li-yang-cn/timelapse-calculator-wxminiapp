@@ -1178,3 +1178,143 @@ test('D20 retains edits on storage failure and refuses to overwrite unreadable p
   assert.equal(index.data.planNameDraft, '保留草稿');
   assert.deepEqual(storage.get(SAVED_PLANS_KEY), damaged);
 });
+
+test('D21 creates phone and camera checklists and persists independent item changes', t => {
+  const markup = fs.readFileSync(path.join(__dirname, '../pages/checklist/checklist.wxml'), 'utf8');
+  for (const handler of ['toggleDeviceChecklist', 'selectDeviceTemplate', 'editDeviceItem',
+    'addDeviceItem', 'toggleDeviceItem', 'deleteDeviceItem']) {
+    assert.match(markup, new RegExp(`bind(?:tap|input)="${handler}"`));
+  }
+  assert.match(markup, /wx:for="{{plan.deviceChecklist.items}}"[^>]+wx:key="id"/);
+
+  const first = launchApp(t);
+  first.app.onLaunch({ path: INDEX });
+  const index = first.loadPage(INDEX);
+  index.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  for (const name of ['手机试拍', '相机试拍']) {
+    index.openPlanName();
+    index.editPlanName({ detail: { value: name } });
+    index.saveCurrentPlan();
+  }
+  const list = first.loadPage(CHECKLIST);
+  list.onShow();
+  const [camera, phone] = list.data.savedPlans;
+  assert.equal(camera.snapshot.planId, phone.snapshot.planId);
+  assert.notEqual(camera.id, phone.id);
+  const tap = (plan, fields = {}) => ({ currentTarget: { dataset: { planId: plan.id, ...fields } } });
+
+  list.toggleDeviceChecklist(tap(camera));
+  list.selectDeviceTemplate(tap(camera, { device: 'camera' }));
+  const cameraChecklist = structuredClone(list.data.savedPlans[0].deviceChecklist);
+  assert.equal(cameraChecklist.device, 'camera');
+  assert.ok(cameraChecklist.items.some(item => /存储卡/.test(item.text)));
+  assert.equal(list.data.savedPlans[1].deviceChecklist, undefined);
+
+  list.toggleDeviceChecklist(tap(phone));
+  list.selectDeviceTemplate(tap(phone, { device: 'phone' }));
+  const phoneChecklist = structuredClone(list.data.savedPlans[1].deviceChecklist);
+  assert.equal(phoneChecklist.device, 'phone');
+  assert.ok(phoneChecklist.items.some(item => /手机夹/.test(item.text)));
+  assert.ok([cameraChecklist, phoneChecklist].every(checklist => checklist.items.every(item => !item.checked)));
+  const [firstItem, secondItem] = phoneChecklist.items;
+  list.toggleDeviceItem(tap(phone, { itemId: firstItem.id }));
+  list.editDeviceItem({ detail: { value: '  手机防雨套  ' } });
+  list.addDeviceItem(tap(phone));
+  assert.equal(list.data.deviceItemText, '');
+  const edited = list.data.savedPlans[1].deviceChecklist;
+  const added = edited.items.at(-1);
+  assert.deepEqual(added, { id: added.id, text: '手机防雨套', checked: false });
+  list.selectDeviceTemplate(tap(phone, { device: 'camera' }));
+  assert.deepEqual(list.data.savedPlans[1].deviceChecklist, edited);
+
+  const deletion = tap(phone, { itemId: secondItem.id });
+  wx.showModal = ({ success }) => success({ confirm: false });
+  list.deleteDeviceItem(deletion);
+  assert.deepEqual(list.data.savedPlans[1].deviceChecklist, edited);
+  wx.showModal = ({ success }) => success({ confirm: true });
+  list.deleteDeviceItem(deletion);
+  const expectedPhone = {
+    device: 'phone',
+    items: [{ ...firstItem, checked: true }, ...phoneChecklist.items.slice(2), added]
+  };
+  assert.deepEqual(list.data.savedPlans[1].deviceChecklist, expectedPhone);
+  assert.deepEqual(list.data.savedPlans[0].deviceChecklist, cameraChecklist);
+
+  list.editSavedPlan(tap(phone));
+  list.editSavedPlanName({ detail: { value: '手机复拍' } });
+  list.saveSavedPlanEdit();
+  const reopened = launchApp(t, { storage: structuredClone(first.storage) });
+  reopened.app.onLaunch({ path: INDEX });
+  const restored = reopened.loadPage(CHECKLIST);
+  restored.onShow();
+  assert.deepEqual(restored.data.savedPlans, [
+    { ...camera, deviceChecklist: cameraChecklist },
+    { ...phone, name: '手机复拍', deviceChecklist: expectedPhone }
+  ]);
+  assert.doesNotMatch(first.messages.join(' '), /手机防雨套/);
+});
+
+test('D21 retains a legacy plan and a pending item through storage failures', t => {
+  const first = launchApp(t);
+  first.app.onLaunch({ path: INDEX });
+  const index = first.loadPage(INDEX);
+  index.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  const legacy = { schemaVersion: 1, name: '旧方案', snapshot: index.data.lastResult };
+  const legacyChecklist = {
+    eventName: '旧活动',
+    checklist: [{ type: '设备', items: [{ text: '备用电池', checked: true }] }]
+  };
+  first.storage.set(SAVED_PLANS_KEY, legacy);
+  first.storage.set('plannedEventChecklist', legacyChecklist);
+  const list = first.loadPage(CHECKLIST);
+  list.onShow();
+  const [plan] = list.data.savedPlans;
+  const tap = fields => ({ currentTarget: { dataset: { planId: plan.id, ...fields } } });
+  const template = tap({ device: 'camera' });
+  const toast = t.mock.method(wx, 'showToast');
+  list.toggleDeviceChecklist(tap());
+
+  const write = wx.setStorageSync;
+  const failWrite = (key, value) => {
+    if (key === SAVED_PLANS_KEY) throw new Error('simulated write failure');
+    write(key, value);
+  };
+  wx.setStorageSync = failWrite;
+  list.selectDeviceTemplate(template);
+  assert.deepEqual(first.storage.get(SAVED_PLANS_KEY), legacy);
+  assert.equal(list.data.savedPlans[0].deviceChecklist, undefined);
+  assert.match(toast.mock.calls.at(-1).arguments[0].title, /保存失败/);
+
+  wx.setStorageSync = write;
+  list.selectDeviceTemplate(template);
+  const stored = structuredClone(first.storage.get(SAVED_PLANS_KEY));
+  assert.equal(stored.schemaVersion, 2);
+  assert.deepEqual(stored.plans[0].snapshot, legacy.snapshot);
+  list.editDeviceItem({ detail: { value: '后备电源' } });
+  wx.setStorageSync = failWrite;
+  list.addDeviceItem(tap());
+  list.toggleDeviceItem(tap({ itemId: stored.plans[0].deviceChecklist.items[0].id }));
+  assert.equal(list.data.deviceItemText, '后备电源');
+  assert.deepEqual(list.data.savedPlans, stored.plans);
+  assert.deepEqual(first.storage.get(SAVED_PLANS_KEY), stored);
+  wx.setStorageSync = write;
+  list.addDeviceItem(tap());
+  assert.equal(list.data.savedPlans[0].deviceChecklist.items.at(-1).text, '后备电源');
+  assert.equal(list.data.deviceItemText, '');
+
+  wx.showModal = ({ success }) => success({ confirm: true });
+  for (const { id } of list.data.savedPlans[0].deviceChecklist.items) {
+    list.deleteDeviceItem(tap({ itemId: id }));
+  }
+  assert.deepEqual(list.data.savedPlans[0].deviceChecklist, { device: 'camera', items: [] });
+  assert.deepEqual(first.storage.get('plannedEventChecklist'), legacyChecklist);
+  assert.deepEqual(first.storage.get('shootingChecklistPlan').checklist, legacyChecklist.checklist);
+
+  const reopened = launchApp(t, { storage: structuredClone(first.storage) });
+  reopened.app.onLaunch({ path: INDEX });
+  const restored = reopened.loadPage(CHECKLIST);
+  restored.onShow();
+  restored.toggleDeviceChecklist(tap());
+  restored.selectDeviceTemplate(template);
+  assert.deepEqual(restored.data.savedPlans[0], { ...plan, deviceChecklist: { device: 'camera', items: [] } });
+});
