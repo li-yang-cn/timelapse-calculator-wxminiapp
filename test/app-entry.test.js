@@ -1318,3 +1318,189 @@ test('D21 retains a legacy plan and a pending item through storage failures', t 
   restored.selectDeviceTemplate(template);
   assert.deepEqual(restored.data.savedPlans[0], { ...plan, deviceChecklist: { device: 'camera', items: [] } });
 });
+
+test('D22 copies a recent sunset plan and saves an independent recalculation across restart', t => {
+  const markup = fs.readFileSync(path.join(__dirname, '../pages/index/index.wxml'), 'utf8');
+  assert.match(markup, /wx:for="{{recentPlans}}"[^>]+wx:key="id"/);
+  for (const handler of ['copyRecentPlan', 'recalculateRecentPlan', 'saveRecalculatedPlan']) {
+    assert.match(markup, new RegExp(`bindtap="${handler}"`));
+  }
+
+  const first = launchApp(t);
+  first.app.onLaunch({ path: INDEX });
+  const index = first.loadPage(INDEX);
+  index.onShow();
+  assert.deepEqual(index.data.recentPlans, []);
+  index.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  index.openPlanName();
+  index.editPlanName({ detail: { value: '周末日落' } });
+  index.saveCurrentPlan();
+  const [sunset] = index.data.recentPlans;
+  assert.deepEqual(sunset, { id: sunset.id, name: '周末日落', date: '', interval: 14.4, totalFrames: 375 });
+
+  const list = first.loadPage(CHECKLIST);
+  list.onShow();
+  list.editSavedPlan(savedPlanTap(sunset));
+  list.editSavedPlanDate({ detail: { value: '2026-12-14' } });
+  list.saveSavedPlanEdit();
+  const tap = (plan, fields) => ({ currentTarget: { dataset: { planId: plan.id, ...fields } } });
+  list.toggleDeviceChecklist(tap(sunset));
+  list.selectDeviceTemplate(tap(sunset, { device: 'camera' }));
+  list.editDeviceItem({ detail: { value: '相机防雨套' } });
+  list.addDeviceItem(tap(sunset));
+  const firstItem = list.data.savedPlans[0].deviceChecklist.items[0];
+  list.toggleDeviceItem(tap(sunset, { itemId: firstItem.id }));
+  const original = structuredClone(list.data.savedPlans[0]);
+
+  index.onShow();
+  assert.equal(index.data.recentPlans[0].date, '2026-12-14');
+  const history = structuredClone(first.storage.get('calculationHistory'));
+  index.copyRecentPlan(savedPlanTap(sunset));
+  const { plans: [copy, retained] } = first.storage.get(SAVED_PLANS_KEY);
+  assert.notEqual(copy.id, original.id);
+  assert.deepEqual(retained, original);
+  assert.equal(copy.name, '周末日落（重拍）');
+  assert.equal(copy.date, '');
+  assert.deepEqual(copy.snapshot, original.snapshot);
+  assert.equal(copy.deviceChecklist.device, 'camera');
+  assert.deepEqual(copy.deviceChecklist.items.map(item => item.text), original.deviceChecklist.items.map(item => item.text));
+  assert.ok(copy.deviceChecklist.items.every((item, i) => !item.checked && item.id !== original.deviceChecklist.items[i].id));
+  assert.deepEqual(first.storage.get('calculationHistory'), history);
+  assert.deepEqual(first.events.at(-1).payload, {
+    planId: original.snapshot.planId, sceneKey: 'sunset', action: 'reuse_plan'
+  });
+
+  index.recalculateRecentPlan(savedPlanTap(index.data.recentPlans[0]));
+  assert.equal(index.data.duration, '90');
+  assert.equal(index.data.finalDuration, '15');
+  assert.equal(index.data.interval, '');
+  assert.equal(index.data.planBeingRecalculated.id, copy.id);
+  index.saveRecalculatedPlan();
+  index.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '120' } });
+  index.calculate();
+  assert.equal(index.data.interval, '19.20');
+  assert.equal(index.data.totalFrames, 375);
+  assert.equal(index.data.lastResult.sceneKey, 'sunset');
+  assert.deepEqual(first.storage.get(SAVED_PLANS_KEY).plans, [copy, original]);
+  index.saveRecalculatedPlan();
+  assert.notEqual(index.data.lastResult.planId, original.snapshot.planId);
+
+  const restarted = launchApp(t, { storage: structuredClone(first.storage) });
+  restarted.app.onLaunch({ path: INDEX });
+  const home = restarted.loadPage(INDEX);
+  home.onShow();
+  assert.deepEqual(home.data.recentPlans.map(({ id, interval }) => [id, interval]), [
+    [copy.id, 19.2], [original.id, 14.4]
+  ]);
+  const reopened = restarted.loadPage(CHECKLIST);
+  reopened.onShow();
+  const [updated, unchanged] = reopened.data.savedPlans;
+  assert.deepEqual(updated, { ...copy, snapshot: index.data.lastResult });
+  assert.deepEqual(unchanged, original);
+  const copiedItem = updated.deviceChecklist.items[1];
+  reopened.toggleDeviceChecklist(tap(updated));
+  reopened.toggleDeviceItem(tap(updated, { itemId: copiedItem.id }));
+  assert.equal(reopened.data.savedPlans[0].deviceChecklist.items[1].checked, true);
+  assert.deepEqual(reopened.data.savedPlans[1], original);
+  assert.doesNotMatch([...first.messages, ...restarted.messages].join(' '), /周末日落|相机防雨套/);
+});
+
+test('D22 reuses exact saved inputs and limits the recent list while supporting legacy plans', t => {
+  const { app, loadPage, storage } = launchApp(t);
+  app.onLaunch({ path: INDEX });
+  const index = loadPage(INDEX);
+  for (const [id, value] of Object.entries({ duration: '17.542', interval: '2.3456' })) {
+    index.inputChange({ currentTarget: { id }, detail: { value } });
+  }
+  index.calculate();
+  const snapshot = structuredClone(index.data.lastResult);
+  const legacy = { schemaVersion: 1, name: '旧计划', snapshot };
+  storage.set(SAVED_PLANS_KEY, legacy);
+  index.onShow();
+  assert.deepEqual(storage.get(SAVED_PLANS_KEY), legacy);
+  index.recalculateRecentPlan(savedPlanTap(index.data.recentPlans[0]));
+  assert.equal(index.data.advancedExpanded, true);
+  assert.equal(index.data.duration, '17.542');
+  assert.equal(index.data.interval, '2.3456');
+  assert.equal(index.data.finalDuration, '');
+  index.calculate();
+  assert.deepEqual(index.data.lastResult, { ...snapshot, planId: index.data.lastResult.planId });
+  index.leavePlanRecalculation();
+  index.saveRecalculatedPlan();
+  assert.deepEqual(storage.get(SAVED_PLANS_KEY), legacy);
+
+  const [original] = index.data.recentPlans;
+  for (let i = 0; i < 4; i++) index.copyRecentPlan(savedPlanTap(original));
+  const stored = storage.get(SAVED_PLANS_KEY);
+  assert.equal(stored.schemaVersion, 2);
+  assert.equal(stored.plans.length, 5);
+  assert.deepEqual(stored.plans.at(-1), { id: original.id, name: legacy.name, date: '', snapshot });
+  assert.deepEqual(index.data.recentPlans.map(plan => plan.id), stored.plans.slice(0, 3).map(plan => plan.id));
+});
+
+test('D22 handles storage failures, deletion during editing and switching to a preset', t => {
+  const { app, loadPage, storage, events } = launchApp(t);
+  app.onLaunch({ path: INDEX });
+  const index = loadPage(INDEX);
+  index.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  index.openPlanName();
+  index.editPlanName({ detail: { value: '日落试拍' } });
+  index.saveCurrentPlan();
+  const [plan] = index.data.recentPlans;
+  const firstRecord = structuredClone(storage.get(SAVED_PLANS_KEY));
+  const toast = t.mock.method(wx, 'showToast');
+  const getStorage = wx.getStorageSync;
+  const setStorage = wx.setStorageSync;
+  wx.getStorageSync = key => {
+    if (key === SAVED_PLANS_KEY) throw new Error('simulated read failure');
+    return getStorage(key);
+  };
+  index.onShow();
+  assert.equal(index.data.recentPlansUnavailable, true);
+  assert.deepEqual(index.data.recentPlans, []);
+  wx.getStorageSync = getStorage;
+  index.loadRecentPlans();
+  assert.equal(index.data.recentPlansUnavailable, false);
+
+  wx.setStorageSync = (key, value) => {
+    if (key === SAVED_PLANS_KEY) throw new Error('simulated write failure');
+    setStorage(key, value);
+  };
+  index.copyRecentPlan(savedPlanTap(plan));
+  assert.match(toast.mock.calls.at(-1).arguments[0].title, /复制失败/);
+  assert.deepEqual(storage.get(SAVED_PLANS_KEY), firstRecord);
+  assert.equal(events.filter(e => e.payload.action === 'reuse_plan').length, 0);
+
+  index.recalculateRecentPlan(savedPlanTap(plan));
+  index.applyPreset({ currentTarget: { dataset: { index: 0 } } });
+  assert.equal(index.data.planBeingRecalculated, null);
+  index.saveRecalculatedPlan();
+  assert.deepEqual(storage.get(SAVED_PLANS_KEY), firstRecord);
+  index.recalculateRecentPlan(savedPlanTap(plan));
+  index.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '105' } });
+  index.calculate();
+  const recalculated = index.data.lastResult;
+  index.saveRecalculatedPlan();
+  assert.match(toast.mock.calls.at(-1).arguments[0].title, /保存失败/);
+  assert.equal(index.data.planBeingRecalculated.id, plan.id);
+  assert.deepEqual(index.data.lastResult, recalculated);
+  assert.deepEqual(storage.get(SAVED_PLANS_KEY), firstRecord);
+  wx.setStorageSync = setStorage;
+  index.saveRecalculatedPlan();
+  assert.deepEqual(storage.get(SAVED_PLANS_KEY).plans[0].snapshot, recalculated);
+
+  index.recalculateRecentPlan(savedPlanTap(plan));
+  index.calculate();
+  const checklist = loadPage(CHECKLIST);
+  checklist.onShow();
+  wx.showModal = ({ success }) => success({ confirm: true });
+  checklist.confirmDeleteSavedPlan(savedPlanTap(plan));
+  index.onShow();
+  index.saveRecalculatedPlan();
+  assert.match(toast.mock.calls.at(-1).arguments[0].title, /已删除/);
+  assert.equal(index.data.planBeingRecalculated, null);
+  assert.ok(index.data.lastResult);
+  index.copyRecentPlan(savedPlanTap(plan));
+  assert.match(toast.mock.calls.at(-1).arguments[0].title, /已删除/);
+  assert.deepEqual(storage.get(SAVED_PLANS_KEY).plans, []);
+});

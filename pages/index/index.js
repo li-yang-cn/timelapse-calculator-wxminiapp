@@ -2,9 +2,12 @@ var log = require('../../utils/logs/logs')
 const { APP_VERSION } = require('../../utils/util');
 const { trackPage, getEnvironment } = require('../../utils/events');
 const { createRuntimeId, isRuntimeId } = require('../../utils/entry');
-const { PLAN_NAME_LIMIT, normalizeName, saveLocalPlan } = require('../../utils/local-plan');
+const {
+    PLAN_NAME_LIMIT, normalizeName, saveLocalPlan, readLocalPlans, copyLocalPlan, updateLocalPlanResult
+} = require('../../utils/local-plan');
 
 const FRAME_CONSISTENCY_TOLERANCE = 1;
+const RECENT_PLAN_LIMIT = 3;
 const INPUT_RULES = {
     duration: { label: '拍摄时长' },
     finalDuration: { label: '成片时长' },
@@ -98,6 +101,9 @@ Page({
         lastResult: null,
         planNameDraft: null,
         planNameLimit: PLAN_NAME_LIMIT,
+        recentPlans: [],
+        recentPlansUnavailable: false,
+        planBeingRecalculated: null,
         shareImageGenerating: false,
         pendingShare: null,
         developerTools: false,
@@ -375,7 +381,8 @@ Page({
             ...(preset || snapshot ? {
                 moreScenesExpanded: false,
                 selectedPresetIndex: presetIndex,
-                selectedPreset: preset || null
+                selectedPreset: preset || null,
+                planBeingRecalculated: null
             } : {}),
             conflict: null,
             riskAcknowledged: false,
@@ -745,6 +752,7 @@ Page({
             selectedPreset: null,
             lastResult: null,
             planNameDraft: null,
+            planBeingRecalculated: null,
             riskWarnings: [],
             calculatedFields: {
                 duration: false,
@@ -830,6 +838,7 @@ Page({
             riskAcknowledged: false,
             lastResult: item,
             planNameDraft: null,
+            planBeingRecalculated: null,
             inputHint: '',
             riskWarnings: this.getRiskWarnings(item),
             calculatedFields: item.calculatedFields || this.getDefaultHistoryCalculatedFields(),
@@ -907,8 +916,99 @@ Page({
             return;
         }
         this.cancelPlanSave();
+        this.loadRecentPlans();
         this.trackPlanUse(lastResult, 'save_plan');
         wx.showToast({ title: '已保存，可在清单查看', icon: 'none' });
+    },
+
+    loadRecentPlans() {
+        try {
+            const recentPlans = readLocalPlans().slice(0, RECENT_PLAN_LIMIT).map(({ id, name, date, snapshot }) => ({
+                id, name, date, interval: snapshot.interval, totalFrames: snapshot.totalFrames
+            }));
+            this.setData({ recentPlans, recentPlansUnavailable: false });
+        } catch {
+            this.setData({ recentPlans: [], recentPlansUnavailable: true });
+        }
+    },
+
+    copyRecentPlan(e) {
+        let snapshot;
+        try {
+            snapshot = copyLocalPlan(e.currentTarget.dataset.planId);
+        } catch {
+            wx.showToast({ title: '复制失败，请重试', icon: 'none' });
+            return;
+        }
+        this.loadRecentPlans();
+        if (!snapshot) {
+            wx.showToast({ title: '此计划已删除', icon: 'none' });
+            return;
+        }
+        this.trackPlanUse(snapshot, 'reuse_plan');
+        wx.showToast({ title: '已复制重拍计划', icon: 'none' });
+    },
+
+    recalculateRecentPlan(e) {
+        let plan;
+        try {
+            plan = readLocalPlans().find(plan => plan.id === e.currentTarget.dataset.planId);
+        } catch {
+            this.loadRecentPlans();
+            wx.showToast({ title: '读取计划失败，请重试', icon: 'none' });
+            return;
+        }
+        if (!plan) {
+            this.loadRecentPlans();
+            wx.showToast({ title: '此计划已删除', icon: 'none' });
+            return;
+        }
+        const { snapshot } = plan;
+        const calculatedFields = snapshot.calculatedFields || this.getDefaultHistoryCalculatedFields();
+        const inputs = {};
+        for (const field of Object.keys(INPUT_RULES)) {
+            if (!calculatedFields[field]) inputs[field] = String(snapshot.inputValues?.[field] ?? snapshot[field]);
+        }
+        const presetIndex = this.data.presets.findIndex(preset => preset.sceneKey === snapshot.sceneKey);
+        this.reset();
+        this.draftSceneKey = snapshot.sceneKey;
+        this.setData({
+            ...inputs,
+            frameRate: snapshot.frameRate,
+            frameRateIndex: this.getFrameRateIndex(snapshot.frameRate),
+            selectedPresetIndex: presetIndex < 0 ? null : presetIndex,
+            selectedPreset: this.data.presets[presetIndex] || null,
+            advancedExpanded: 'interval' in inputs || 'totalFrames' in inputs,
+            inputHint: '',
+            showResetButton: true,
+            planBeingRecalculated: { id: plan.id, name: plan.name }
+        }, () => {
+            if (typeof wx.pageScrollTo === 'function') wx.pageScrollTo({ scrollTop: 0, duration: 200 });
+        });
+    },
+
+    leavePlanRecalculation() {
+        this.setData({ planBeingRecalculated: null });
+    },
+
+    saveRecalculatedPlan() {
+        const { lastResult, planBeingRecalculated, conflict } = this.data;
+        if (!planBeingRecalculated || !lastResult || conflict) return;
+        try {
+            if (!updateLocalPlanResult(planBeingRecalculated.id, lastResult)) {
+                this.leavePlanRecalculation();
+                this.loadRecentPlans();
+                wx.showToast({ title: '此计划已删除', icon: 'none' });
+                return;
+            }
+        } catch {
+            wx.showToast({ title: '保存失败，请重试', icon: 'none' });
+            return;
+        }
+        this.leavePlanRecalculation();
+        this.loadRecentPlans();
+        this.trackPlanUse(lastResult, 'save_plan');
+        wx.showToast({ title: '已更新拍摄计划', icon: 'none' });
     },
 
     restoreLocalPlan() {
@@ -1394,6 +1494,7 @@ Page({
 
     onShow() {
         this.pageHidden = false;
+        this.loadRecentPlans();
         this.showPendingShare();
         this.track('page_view');
         this.showCampaignScene();

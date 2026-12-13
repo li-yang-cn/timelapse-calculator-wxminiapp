@@ -12,6 +12,10 @@
         <view class="title">延时摄影计算器</view>
     </view>
     <view class="functions">
+        <view wx:if="{{planBeingRecalculated}}" class="plan-recalculation">
+            <view>正在重新计算「{{planBeingRecalculated.name}}」</view>
+            <button bindtap="leavePlanRecalculation">退出计划编辑</button>
+        </view>
         <view class="duration-fields">
             <view class="duration-field">
                 <label for="duration">拍摄时长</label>
@@ -75,7 +79,7 @@
             </view>
         </block>
         <view class="calculator-actions">
-            <button class="calc-button" bindtap="calculate">{{isCalculated ? '重新计算' : '计算'}}</button>
+            <button class="calc-button" bindtap="calculate">{{isCalculated || planBeingRecalculated ? '重新计算' : '计算'}}</button>
             <button class="reset-button" bindtap="reset" wx:if="{{showResetButton}}">重置</button>
         </view>
         <view wx:if="{{inputHint}}" class="input-hint">{{inputHint}}</view>
@@ -95,7 +99,8 @@
         <view class="result-actions">
             <button class="use-plan-button" bindtap="usePlan">使用方案</button>
             <button class="copy-button" bindtap="copyResult">复制结果</button>
-            <button wx:if="{{planNameDraft === null}}" bindtap="openPlanName">保存为拍摄计划</button>
+            <button wx:if="{{planBeingRecalculated}}" disabled="{{!!conflict}}" bindtap="saveRecalculatedPlan">更新拍摄计划</button>
+            <button wx:elif="{{planNameDraft === null}}" bindtap="openPlanName">保存为拍摄计划</button>
         </view>
         <view wx:if="{{planNameDraft !== null}}" class="plan-save-form">
             <label for="plan-name">计划名称</label>
@@ -139,6 +144,21 @@
                 hover-class="scene-option-pressed" bindtap="applyPreset" data-index="{{index}}">
                 {{item.name}}
             </button>
+        </view>
+    </view>
+    <view wx:if="{{recentPlansUnavailable || recentPlans.length}}" class="recent-plans">
+        <view class="recent-plans-title">近期拍摄计划</view>
+        <view wx:if="{{recentPlansUnavailable}}" class="recent-plan-summary">
+            <view>暂时无法读取拍摄计划。</view>
+            <button bindtap="loadRecentPlans">重试</button>
+        </view>
+        <view wx:for="{{recentPlans}}" wx:for-item="plan" wx:key="id" class="recent-plan">
+            <view class="recent-plan-name">{{plan.name}}</view>
+            <view class="recent-plan-summary">{{plan.date || '未安排日期'}} · 每隔 {{plan.interval}} 秒拍一张，共 {{plan.totalFrames}} 张</view>
+            <view class="result-actions">
+                <button data-plan-id="{{plan.id}}" bindtap="copyRecentPlan">复制重拍</button>
+                <button data-plan-id="{{plan.id}}" bindtap="recalculateRecentPlan">重新计算</button>
+            </view>
         </view>
     </view>
 </view>

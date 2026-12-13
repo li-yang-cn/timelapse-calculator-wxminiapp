@@ -251,6 +251,44 @@ button {
     margin-top: 8px;
 }
 
+.recent-plans {
+    width: calc(100% - 32px);
+    margin-top: 16px;
+}
+
+.recent-plans-title {
+    color: #eee;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.recent-plan {
+    padding: 12px 0;
+    border-bottom: 1px solid #454545;
+}
+
+.recent-plan-name,
+.plan-recalculation {
+    color: #eee;
+    overflow-wrap: anywhere;
+}
+
+.recent-plan-summary {
+    margin-top: 4px;
+    color: #ccc;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.plan-recalculation {
+    margin-bottom: 12px;
+}
+
+.plan-recalculation button,
+.recent-plan-summary button {
+    margin: 6px 0 0;
+}
+
 .presets-toggle {
     padding: 0 12px;
     border: 1px solid #454545;

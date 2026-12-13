@@ -94,9 +94,41 @@ function saveLocalPlan(name, result) {
     const normalizedName = normalizeName(name);
     if (!normalizedName || !snapshot) return false;
     const plans = readLocalPlans();
+    prependLocalPlan(plans, { name: normalizedName, date: '', snapshot });
+    return true;
+}
+
+function prependLocalPlan(plans, fields) {
     const id = createRuntimeId('local');
     if (plans.some(plan => plan.id === id)) throw new Error('Duplicate local plan ID');
-    writeLocalPlans([{ id, name: normalizedName, date: '', snapshot }, ...plans]);
+    writeLocalPlans([{ ...fields, id }, ...plans]);
+}
+
+function copyLocalPlan(id) {
+    const plans = readLocalPlans();
+    const original = plans.find(plan => plan.id === id);
+    if (!original) return null;
+    const suffix = '（重拍）';
+    const baseName = original.name.slice(0, PLAN_NAME_LIMIT - suffix.length).replace(/[\uD800-\uDBFF]$/, '');
+    const copy = { name: baseName + suffix, date: '', snapshot: original.snapshot };
+    if (original.deviceChecklist) {
+        copy.deviceChecklist = {
+            device: original.deviceChecklist.device,
+            items: original.deviceChecklist.items.map(item => newChecklistItem(item.text))
+        };
+    }
+    prependLocalPlan(plans, copy);
+    return original.snapshot;
+}
+
+function updateLocalPlanResult(id, result) {
+    const snapshot = normalizeResult(result);
+    if (!snapshot) throw new Error('Invalid shooting plan result');
+    const plans = readLocalPlans();
+    const index = plans.findIndex(plan => plan.id === id);
+    if (index === -1) return false;
+    const [plan] = plans.splice(index, 1);
+    writeLocalPlans([{ ...plan, snapshot }, ...plans]);
     return true;
 }
 
@@ -173,5 +205,6 @@ function createLocalPlanChecklist(id, device) {
 
 module.exports = {
     PLAN_NAME_LIMIT, CHECKLIST_ITEM_LIMIT, normalizeName, isPlanDate, saveLocalPlan, readLocalPlans,
-    updateLocalPlan, deleteLocalPlan, createLocalPlanChecklist, updateLocalPlanChecklist, newChecklistItem
+    updateLocalPlan, deleteLocalPlan, createLocalPlanChecklist, updateLocalPlanChecklist, newChecklistItem,
+    copyLocalPlan, updateLocalPlanResult
 };
