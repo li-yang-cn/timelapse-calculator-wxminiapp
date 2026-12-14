@@ -90,9 +90,9 @@ Page({
         ],
         conflict: null,
         riskAcknowledged: false,
-        moreScenesExpanded: false,
-        advancedExpanded: false,
-        inputHint: EMPTY_INPUT_HINT,
+        plansOpen: false,
+        detailsOpen: false,
+        inputHint: '',
         selectedPresetIndex: null,
         selectedPreset: null,
         history: [],
@@ -122,8 +122,7 @@ Page({
             totalFrames: false,
             frameRate: false,
         },
-        isCalculated: false, // 是否已经计算
-        showResetButton: false // 是否显示重置按钮
+        isCalculated: false // 是否已经计算
     },
     track(event, payload) {
         trackPage(this, 'index', event, payload);
@@ -166,14 +165,6 @@ Page({
         this.setData({ conflict: null, planNameDraft: null, ...patch, inputHint: missing ? missing.message : '' });
     },
 
-    showResetForFailedCalculation() {
-        if (this.getCurrentProvidedFields().length > 0) {
-            this.setData({
-                showResetButton: true
-            });
-        }
-    },
-
     reportCalculationFailure(failure, options) {
         const settings = options || {};
         if (failure.hasConflict) {
@@ -185,8 +176,7 @@ Page({
             icon: 'none'
         });
         if (settings.source === 'manual') {
-            this.setData({ inputHint: '' });
-            this.showResetForFailedCalculation();
+            this.setData({ inputHint: failure.message });
         }
         this.track('calculate_failed', Object.assign({
             source: settings.source,
@@ -211,7 +201,7 @@ Page({
             choices.push({ basisFields, label: basisFields.map((field) => INPUT_RULES[field].label).join('和'), changes });
         }
         const payload = { source, reason: failure.code, providedFields, planId: createRuntimeId('plan') };
-        this.setData({ conflict: { message: failure.message, choices, payload }, showResetButton: true });
+        this.setData({ conflict: { message: failure.message, choices, payload } });
         this.track('calculate_conflict_prompt', payload);
     },
 
@@ -258,12 +248,12 @@ Page({
         }));
     },
 
-    toggleMoreScenes() {
-        this.setData({ moreScenesExpanded: !this.data.moreScenesExpanded });
+    togglePlans() {
+        this.setData({ plansOpen: !this.data.plansOpen, historyExpanded: false, detailsOpen: false });
     },
 
-    toggleAdvanced() {
-        this.setData({ advancedExpanded: !this.data.advancedExpanded });
+    toggleDetails() {
+        this.setData({ detailsOpen: !this.data.detailsOpen, planNameDraft: null });
     },
 
     applyPreset(e) {
@@ -298,38 +288,13 @@ Page({
         }
 
         this.showCalculationResult(result.values, providedFields, index);
-
-        wx.showToast({
-            title: `已生成${preset.name}`,
-            icon: 'none'
-        });
-    },
-
-    revealPresetResult() {
-        if (typeof wx.createSelectorQuery !== 'function' || typeof wx.pageScrollTo !== 'function' ||
-            typeof wx.getWindowInfo !== 'function') return;
-        const result = this.data.lastResult;
-        const selector = '#calculation-result';
-        wx.createSelectorQuery().in(this).select(selector).boundingClientRect(rect => {
-            if (this.pageHidden || this.data.lastResult !== result || !rect) return;
-            const { statusBarHeight = 0, windowHeight } = wx.getWindowInfo();
-            const topInset = statusBarHeight + 44;
-            if (rect.top < topInset || rect.bottom > windowHeight) {
-                wx.pageScrollTo({ selector, offsetTop: -topInset, duration: 200 });
-            }
-        }).exec();
     },
 
     calculate() {
         const providedFields = this.getCurrentProvidedFields();
         const parsed = this.getParsedInputs(providedFields);
         if (!parsed.isValid) {
-            this.setData({
-                inputHint: parsed.message,
-                showResetButton: this.data.showResetButton || providedFields.length > 0,
-                advancedExpanded: this.data.advancedExpanded ||
-                    ['interval', 'totalFrames', 'frameRate'].includes(parsed.field)
-            });
+            this.setData({ inputHint: parsed.message });
             this.track('input_validation_failed', {
                 source: 'manual',
                 reason: parsed.code,
@@ -379,7 +344,6 @@ Page({
             interval: interval.toFixed(2),
             totalFrames,
             ...(preset || snapshot ? {
-                moreScenesExpanded: false,
                 selectedPresetIndex: presetIndex,
                 selectedPreset: preset || null,
                 planBeingRecalculated: null
@@ -389,14 +353,13 @@ Page({
             lastResult: resultRecord,
             planNameDraft: null,
             inputHint: '',
+            plansOpen: false,
+            historyExpanded: false,
+            detailsOpen: false,
             riskWarnings,
             calculatedFields,
-            isCalculated: true,
-            showResetButton: true
-        }, () => {
-            this.observeRiskPanel();
-            if (preset && !snapshot) this.revealPresetResult();
-        });
+            isCalculated: true
+        }, () => this.observeRiskPanel());
         this.resetUserInputs();
         this.track('calculate_success', {
             source: snapshot ? snapshot.source : (preset ? 'preset' : 'manual'),
@@ -418,7 +381,6 @@ Page({
 
         const patch = {
             isCalculated: false,
-            showResetButton: false,
             selectedPresetIndex: null,
             selectedPreset: null,
             lastResult: null,
@@ -741,8 +703,10 @@ Page({
         this.stopRiskObserver();
         this.setData({
             conflict: null,
-            advancedExpanded: false,
-            inputHint: EMPTY_INPUT_HINT,
+            plansOpen: false,
+            historyExpanded: false,
+            detailsOpen: false,
+            inputHint: '',
             duration: '',
             finalDuration: '',
             frameRate: 25,
@@ -768,8 +732,7 @@ Page({
                 frameRate: false,
             },
             frameRateIndex: 1, // 重置帧速率索引
-            isCalculated: false, // 重置状态
-            showResetButton: false // 隐藏重置按钮
+            isCalculated: false // 重置状态
         });
     },
     clearcache() {
@@ -816,10 +779,6 @@ Page({
 
         this.showStoredResult(item, -1);
         this.track('history_load', { index, planId: item.planId, sceneKey: item.sceneKey });
-        wx.showToast({
-            title: '已回填历史记录',
-            icon: 'none'
-        });
     },
 
     showStoredResult(item, presetIndex) {
@@ -840,10 +799,12 @@ Page({
             planNameDraft: null,
             planBeingRecalculated: null,
             inputHint: '',
+            plansOpen: false,
+            historyExpanded: false,
+            detailsOpen: false,
             riskWarnings: this.getRiskWarnings(item),
             calculatedFields: item.calculatedFields || this.getDefaultHistoryCalculatedFields(),
-            isCalculated: true,
-            showResetButton: true
+            isCalculated: true
         }, () => this.observeRiskPanel());
         this.resetUserInputs();
     },
@@ -858,6 +819,7 @@ Page({
         const history = Array.isArray(this.data.history) ? this.data.history : [];
         this.setData({
             historyExpanded: nextExpanded,
+            plansOpen: false,
             historyIsEmpty: history.length === 0
         });
         this.track(nextExpanded ? 'history_expand' : 'history_collapse', {
@@ -882,8 +844,8 @@ Page({
     usePlan() {
         const result = this.data.lastResult;
         if (!result) return;
+        if (this.data.detailsOpen) this.setData({ detailsOpen: false });
         this.trackPlanUse(result, 'use_plan');
-        wx.showToast({ title: '已使用方案', icon: 'success' });
     },
 
     openPlanName() {
@@ -915,10 +877,9 @@ Page({
             wx.showToast({ title: '保存失败，请重试', icon: 'none' });
             return;
         }
-        this.cancelPlanSave();
+        this.setData({ planNameDraft: null, detailsOpen: false });
         this.loadRecentPlans();
         this.trackPlanUse(lastResult, 'save_plan');
-        wx.showToast({ title: '已保存，可在清单查看', icon: 'none' });
     },
 
     loadRecentPlans() {
@@ -946,7 +907,6 @@ Page({
             return;
         }
         this.trackPlanUse(snapshot, 'reuse_plan');
-        wx.showToast({ title: '已复制重拍计划', icon: 'none' });
     },
 
     recalculateRecentPlan(e) {
@@ -978,12 +938,7 @@ Page({
             frameRateIndex: this.getFrameRateIndex(snapshot.frameRate),
             selectedPresetIndex: presetIndex < 0 ? null : presetIndex,
             selectedPreset: this.data.presets[presetIndex] || null,
-            advancedExpanded: 'interval' in inputs || 'totalFrames' in inputs,
-            inputHint: '',
-            showResetButton: true,
             planBeingRecalculated: { id: plan.id, name: plan.name }
-        }, () => {
-            if (typeof wx.pageScrollTo === 'function') wx.pageScrollTo({ scrollTop: 0, duration: 200 });
         });
     },
 
@@ -1006,9 +961,9 @@ Page({
             return;
         }
         this.leavePlanRecalculation();
+        if (this.data.detailsOpen) this.setData({ detailsOpen: false });
         this.loadRecentPlans();
         this.trackPlanUse(lastResult, 'save_plan');
-        wx.showToast({ title: '已更新拍摄计划', icon: 'none' });
     },
 
     restoreLocalPlan() {
@@ -1018,9 +973,7 @@ Page({
         app.pendingLocalPlan = null;
         const presetIndex = this.data.presets.findIndex(preset => preset.sceneKey === snapshot.sceneKey);
         this.showStoredResult(snapshot, presetIndex);
-        this.revealPresetResult();
         this.trackPlanUse(snapshot, 'reuse_plan');
-        wx.showToast({ title: '已载入拍摄计划', icon: 'none' });
     },
 
     copyResult(e) {
@@ -1045,10 +998,6 @@ Page({
                     hasRiskWarnings: this.getRiskWarningTypes(result).length > 0
                 });
                 this.trackPlanUse(result, 'copy_result');
-                wx.showToast({
-                    title: '已复制结果',
-                    icon: 'success'
-                });
             },
             fail: () => wx.showToast({ title: '复制失败，请重试', icon: 'none' })
         });
@@ -1093,6 +1042,7 @@ Page({
         if (!result || this.data.shareImageGenerating) {
             return Promise.resolve();
         }
+        const startedInMenu = this.data.detailsOpen;
         this.setData({
             shareImageGenerating: true
         });
@@ -1103,7 +1053,10 @@ Page({
             this.track('share_image_generated', {
                 hasRiskWarnings: this.getRiskWarningTypes(result).length > 0
             });
-            this.showShareImageActions(filePath);
+            if (!this.pageHidden && this.data.lastResult === result && (!startedInMenu || this.data.detailsOpen)) {
+                if (this.data.detailsOpen) this.setData({ detailsOpen: false });
+                this.showShareImageActions(filePath);
+            }
             return filePath;
         }).catch(() => {
             this.setData({
@@ -1395,6 +1348,7 @@ Page({
     },
 
     onShareAppMessage() {
+        if (this.data.detailsOpen) this.setData({ detailsOpen: false });
         const result = this.data.lastResult;
         const shareBatch = createRuntimeId('share');
         const path = createSharePath(result, this.resolveCalculation, shareBatch);

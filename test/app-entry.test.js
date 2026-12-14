@@ -224,14 +224,14 @@ test('D09 calculator serializes input validation and solver failures as distinct
     source: 'manual', providedFields: ['duration', 'finalDuration'], reason: 'invalid_value', field: 'finalDuration'
   });
 
-  for (const [value, reason] of [
-    ['600', 'invalid_interval_result'],
-    ['0.01', 'zero_frame_result'],
-    ['1e308', 'result_out_of_range']
+  for (const [value, reason, hint] of [
+    ['600', 'invalid_interval_result', /拍摄间隔太短/],
+    ['0.01', 'zero_frame_result', /张数为 0/],
+    ['1e308', 'result_out_of_range', /超出范围/]
   ]) {
     input('finalDuration', value);
     page.calculate();
-    assert.equal(page.data.inputHint, '');
+    assert.match(page.data.inputHint, hint);
     assert.equal(page.data.lastResult, null);
     assert.equal(page.data.history.length, 0);
     assert.deepEqual(events.at(-1).payload, {
@@ -320,7 +320,6 @@ test('D10 preset display, explicit use and manual calculation join by plan ID', 
   assert.equal(events.at(-1).event, 'page_view');
 
   page.applyPreset({ currentTarget: { dataset: { index: 1 } } });
-  assert.equal(page.data.advancedExpanded, false);
   assert.equal(page.data.interval, '14.40');
   assert.equal(page.data.totalFrames, 375);
   assert.deepEqual(events.slice(2).map(({ event }) => event), ['calculate_success']);
@@ -744,7 +743,6 @@ test('D13 trial cold launch links serialized share intent, open and explicit use
   receiver.app.onShow(options);
   const opened = receiver.loadPage(options.path, query);
   opened.onShow();
-  assert.equal(opened.data.moreScenesExpanded, false);
   assert.equal(opened.data.selectedPreset.sceneKey, 'traffic');
   assert.deepEqual(receiver.events.map(e => e.event),
     ['entry_open', 'calculate_success', 'shared_plan_open', 'page_view']);
@@ -1419,7 +1417,6 @@ test('D22 reuses exact saved inputs and limits the recent list while supporting 
   index.onShow();
   assert.deepEqual(storage.get(SAVED_PLANS_KEY), legacy);
   index.recalculateRecentPlan(savedPlanTap(index.data.recentPlans[0]));
-  assert.equal(index.data.advancedExpanded, true);
   assert.equal(index.data.duration, '17.542');
   assert.equal(index.data.interval, '2.3456');
   assert.equal(index.data.finalDuration, '');

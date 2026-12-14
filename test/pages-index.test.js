@@ -352,7 +352,6 @@ test('calculate stores formatted results and marks calculated fields for manual 
   assert.equal(page.data.interval, '2.40');
   assert.equal(page.data.totalFrames, 250);
   assert.equal(page.data.isCalculated, true);
-  assert.equal(page.data.showResetButton, true);
   assert.deepEqual(page.data.calculatedFields, {
     duration: false,
     finalDuration: false,
@@ -390,19 +389,12 @@ test('D07 compact scene options calculate all six scenes and show the selected r
   assert.equal(app.pages[0], 'pages/index/index');
   const template = fs.readFileSync(path.join(__dirname, '../pages/index/index.wxml'), 'utf8');
   assert.match(template, /wx:for="{{presets}}" wx:key="sceneKey"/);
-  assert.match(template, /bindtap="toggleMoreScenes"/);
-  assert.match(template, /wx:if="{{moreScenesExpanded}}" class="scene-options"/);
   assert.match(template, /bindtap="applyPreset" data-index="{{index}}"/);
-  const resultStart = template.indexOf('class="shooting-result"');
-  const sceneStart = template.indexOf('bindtap="toggleMoreScenes"');
-  assert.ok(template.indexOf('bindtap="calculate"') < resultStart && resultStart < sceneStart);
-  const options = template.slice(template.indexOf('class="scene-options"'), template.indexOf('class="history"'));
-  assert.ok(options.includes('{{item.name}}'));
-  assert.doesNotMatch(options, /item\.(note|duration|finalDuration|frameRate|intervalRange)/);
-  const result = template.slice(template.indexOf('class="shooting-result"'), template.indexOf('class="risk-panel"'));
-  assert.match(result, /wx:if="{{selectedPreset}}" class="result-note scene-reference"/);
-  for (const field of ['name', 'note', 'duration', 'finalDuration', 'frameRate', 'intervalRange']) {
-    assert.ok(result.includes(`{{selectedPreset.${field}}}`), `missing selected scene reference: ${field}`);
+  assert.match(template, /aria-label="{{item.name}}".*{{item.emoji}}/);
+  assert.doesNotMatch(template, /toggleMoreScenes|moreScenesExpanded/);
+  assert.ok(template.indexOf('bindtap="applyPreset"') < template.indexOf('id="duration"'));
+  for (const field of ['note', 'duration', 'finalDuration', 'frameRate', 'intervalRange']) {
+    assert.ok(template.includes('{{selectedPreset.' + field + '}}'));
   }
 
   const page = loadIndexPage();
@@ -416,11 +408,8 @@ test('D07 compact scene options calculate all six scenes and show the selected r
     ['plants', '植物', '144.00', 300]
   ];
   assert.equal(page.data.presets.length, expected.length);
-  assert.equal(page.data.moreScenesExpanded, false);
 
   expected.forEach(([sceneKey, name, interval, totalFrames], index) => {
-    page.toggleMoreScenes();
-    assert.equal(page.data.moreScenesExpanded, true);
     const preset = page.data.presets[index];
     assert.equal(preset.name, name);
     assert.equal(preset.sceneKey, sceneKey);
@@ -429,7 +418,6 @@ test('D07 compact scene options calculate all six scenes and show the selected r
 
     page.applyPreset({ currentTarget: { dataset: { index } } });
     assert.equal(page.data.selectedPresetIndex, index);
-    assert.equal(page.data.moreScenesExpanded, false);
     assert.equal(page.data.duration, preset.duration.toFixed(2));
     assert.equal(page.data.finalDuration, preset.finalDuration.toFixed(2));
     assert.equal(page.data.frameRate, preset.frameRate);
@@ -441,42 +429,34 @@ test('D07 compact scene options calculate all six scenes and show the selected r
   assert.equal(page._storage.calculationHistory.length, expected.length);
 });
 
-test('selecting a scene only scrolls to the result if its summary is outside the visible area', () => {
+test('Homepage preset taps update and highlight the result in place without scrolling or toasts', () => {
   const page = loadIndexPage();
   const scrolls = [];
-  let reportBounds;
-  const query = {
-    in(instance) {
-      assert.equal(instance, page);
-      return this;
-    },
-    select(selector) {
-      assert.equal(selector, '#calculation-result');
-      return this;
-    },
-    boundingClientRect(callback) {
-      reportBounds = callback;
-      return this;
-    },
-    exec() {}
-  };
-  wx.createSelectorQuery = () => query;
-  wx.getWindowInfo = () => ({ statusBarHeight: 20, windowHeight: 568 });
+  wx.getWindowInfo = () => ({ statusBarHeight: 20, windowHeight: 480 });
   wx.pageScrollTo = options => scrolls.push(options);
-  const apply = () => page.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  wx.createSelectorQuery = () => {
+    const query = {
+      in: () => query,
+      select: () => query,
+      boundingClientRect(callback) {
+        callback({ top: 540, bottom: 580 });
+        return query;
+      },
+      exec() {}
+    };
+    return query;
+  };
 
-  apply();
-  reportBounds({ top: 210, bottom: 240 });
+  for (const [index, emoji] of ['☁️', '🌇', '🌌', '🚗', '🚶', '🌱'].entries()) {
+    assert.equal(page.data.presets[index].emoji, emoji);
+    page.applyPreset({ currentTarget: { dataset: { index } } });
+    assert.equal(page.data.selectedPresetIndex, index);
+    assert.equal(page.data.calculatedFields.interval, true);
+    assert.equal(page.data.calculatedFields.totalFrames, true);
+  }
   assert.deepEqual(scrolls, []);
-
-  apply();
-  reportBounds({ top: -70, bottom: -40 });
-  assert.deepEqual(scrolls, [{ selector: '#calculation-result', offsetTop: -64, duration: 200 }]);
-
-  apply();
-  page.reset();
-  reportBounds({ top: 600, bottom: 630 });
-  assert.equal(scrolls.length, 1);
+  assert.deepEqual(page._toastCalls, []);
+  assert.deepEqual(page._modalCalls, []);
 });
 
 test('D07 card selection clears when the user edits inputs, restores history or resets', () => {
@@ -500,24 +480,18 @@ test('D07 card selection clears when the user edits inputs, restores history or 
   assert.equal(page.data.selectedPresetIndex, null);
 });
 
-test('D08 homepage guides two manual inputs and recalculates from the same inputs', () => {
+test('D08 homepage accepts two manual inputs and recalculates from the same inputs', () => {
   const template = fs.readFileSync(path.join(__dirname, '../pages/index/index.wxml'), 'utf8');
-  const [basic, advanced] = template.split('<block wx:if="{{advancedExpanded}}">');
-  assert.match(basic, /for="duration">拍摄时长/);
-  assert.match(basic, /for="finalDuration">成片时长/);
-  assert.match(basic, /id="duration"[^>]*bindinput="inputChange"/);
-  assert.match(basic, /id="finalDuration"[^>]*bindinput="inputChange"/);
-  assert.match(basic, /bindtap="toggleAdvanced"/);
-  assert.doesNotMatch(basic, /id="(?:frameRate|interval|totalFrames)"/);
-  assert.match(advanced, /id="frameRate"[^>]*bindchange="pickerChange"/);
-  assert.match(advanced, /id="interval"[^>]*bindinput="inputChange"/);
-  assert.match(advanced, /id="totalFrames"[^>]*bindinput="inputChange"/);
-  assert.match(advanced, /bindtap="calculate"/);
-  assert.match(advanced, /每隔 <text>{{interval}} 秒<\/text>拍一张，共 <text>{{totalFrames}} 张<\/text>/);
+  assert.doesNotMatch(template, /toggleAdvanced|advancedExpanded/);
+  for (const id of ['duration', 'finalDuration', 'interval', 'totalFrames']) {
+    assert.match(template, new RegExp('id="' + id + '"[^>]+bindinput="inputChange"'));
+    assert.ok(template.includes('for="' + id + '"'));
+  }
+  assert.match(template, /id="frameRate"[^>]*bindchange="pickerChange"/);
+  assert.match(template, /bindtap="calculate"/);
 
   const page = loadIndexPage();
   page.onLoad();
-  assert.equal(page.data.advancedExpanded, false);
   assert.equal(page.data.frameRate, 25);
 
   page.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '1' } });
@@ -537,22 +511,19 @@ test('D08 homepage guides two manual inputs and recalculates from the same input
   page.calculate();
   assert.equal(page.data.lastResult, null);
   assert.match(page._toastCalls.at(-1).title, /拍摄间隔太短/);
+  assert.match(page.data.inputHint, /拍摄间隔太短/);
   assert.equal(page._storage.calculationHistory.length, 2);
 });
 
-test('D08 advanced inputs survive collapsing and both current and legacy history can be restored', () => {
+test('D08 all five inputs stay visible and both current and legacy history can be restored', () => {
   const page = loadIndexPage();
   page._storage.calculationHistory = [
     { duration: 30, finalDuration: 10, frameRate: 25, interval: 7.2, totalFrames: 250 }
   ];
   page.onLoad();
-  page.toggleAdvanced();
-  assert.equal(page.data.advancedExpanded, true);
   page.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '10' } });
   page.pickerChange({ detail: { value: '0' } });
   page.inputChange({ currentTarget: { id: 'interval' }, detail: { value: '2.5' } });
-  page.toggleAdvanced();
-  assert.equal(page.data.advancedExpanded, false);
   page.calculate();
   assert.equal(page.data.frameRate, 24);
   assert.equal(page.data.finalDuration, '10.00');
@@ -568,7 +539,6 @@ test('D08 advanced inputs survive collapsing and both current and legacy history
   page.loadHistory({ currentTarget: { dataset: { index: 0 } } });
   assert.equal(page.data.frameRateIndex, 0);
   assert.equal(page.data.totalFrames, 240);
-  page.toggleAdvanced();
   page.inputChange({ currentTarget: { id: 'interval' }, detail: { value: '2' } });
   page.calculate();
   assert.equal(page.data.finalDuration, '12.50');
@@ -609,14 +579,19 @@ test('D11 previews changed values and recalculates from each selected basis', ()
   }
 });
 
-test('D10 result card offers plan actions beside the interval and frame count', () => {
+test('D10 keeps results in the editable rows and plan actions under more', () => {
   const template = fs.readFileSync(path.join(__dirname, '../pages/index/index.wxml'), 'utf8');
-  const card = template.slice(template.indexOf('class="shooting-result"'), template.indexOf('class="risk-panel"'));
-  assert.match(card, /wx:if="{{lastResult}}"/);
-  assert.match(card, /每隔 <text>{{interval}} 秒<\/text>拍一张，共 <text>{{totalFrames}} 张<\/text>/);
-  assert.match(card, /wx:if="{{lastResult.interval % 1 !== 0}}"[^>]*>若设备不支持该小数间隔/);
-  assert.match(card, /bindtap="usePlan">使用方案/);
-  assert.match(card, /bindtap="copyResult">复制结果/);
+  const menu = template.slice(template.indexOf('<view wx:if="{{detailsOpen}}">'));
+  assert.match(menu, /class="action-sheet"[^>]*aria-label="更多操作"/);
+  assert.doesNotMatch(template, /class="result-summary"/);
+  for (const field of ['duration', 'finalDuration', 'interval', 'totalFrames']) {
+    assert.match(template, new RegExp('id="' + field + '"[^>]*value="{{' + field + '}}"[^>]*bindinput="inputChange"'));
+    assert.ok(template.includes('wx:if="{{calculatedFields.' + field + '}}" class="derived-mark"'));
+  }
+  assert.match(menu, /wx:if="{{lastResult && lastResult.interval % 1 !== 0}}"[^>]*>若设备不支持该小数间隔/);
+  assert.match(menu, /bindtap="usePlan">使用方案/);
+  assert.match(menu, /bindtap="toggleDetails">关闭/);
+  assert.match(template, /bindtap="copyResult">复制/);
 });
 
 test('D11 cancellation preserves conflicting inputs and history', () => {
@@ -637,7 +612,6 @@ test('D11 cancellation preserves conflicting inputs and history', () => {
   assert.equal(page.data.duration, '10');
   assert.equal(page.data.finalDuration, '10');
   assert.equal(page.data.interval, '2');
-  assert.equal(page.data.showResetButton, true);
   assert.deepEqual(events.map((item) => item.event), [
     'calculate_conflict_prompt',
     'calculate_conflict_resolution'
@@ -717,14 +691,12 @@ test('D09 calculator shows the missing fields for each partial combination', () 
     [{ finalDuration: '10', totalFrames: '200' }, /拍摄时长或拍摄间隔/]
   ]) {
     page.reset();
-    page.toggleAdvanced();
     for (const [field, value] of Object.entries(fields)) input(field, value);
-    assert.match(page.data.inputHint, hint);
+    if (Object.keys(fields).length) assert.match(page.data.inputHint, hint);
     page.calculate();
     assert.match(page.data.inputHint, hint);
 
     const providedFields = Object.keys(fields).filter((field) => fields[field].trim());
-    assert.equal(page.data.showResetButton, providedFields.length > 0);
     assert.deepEqual(events.pop(), {
       event: 'input_validation_failed',
       payload: {
@@ -748,7 +720,6 @@ test('D09 every independent pair calculates from the homepage', () => {
     ['finalDuration', 'interval'], ['interval', 'totalFrames']
   ]) {
     page.reset();
-    if (pair.includes('interval') || pair.includes('totalFrames')) page.toggleAdvanced();
     for (const id of pair) {
       page.inputChange({ currentTarget: { id }, detail: { value: values[id] } });
     }
@@ -780,12 +751,9 @@ test('D09 invalid input identifies the field and can be corrected in place', () 
     assert.equal(page.data.lastResult, null);
   }
   input('duration', '10');
-  page.toggleAdvanced();
   input('totalFrames', '0.5');
-  page.toggleAdvanced();
   page.calculate();
   assert.match(page.data.inputHint, /总张数必须是整数/);
-  assert.equal(page.data.advancedExpanded, true);
   assert.equal(page.data.history.length, 0);
 
   input('totalFrames', '');
@@ -799,7 +767,7 @@ test('D09 invalid input identifies the field and can be corrected in place', () 
   assert.match(page.data.inputHint, /拍摄时长或拍摄间隔/);
   assert.equal(page.data.lastResult, null);
   page.reset();
-  assert.match(page.data.inputHint, /拍摄时长和成片时长/);
+  assert.equal(page.data.inputHint, '');
   page.loadHistory({ currentTarget: { dataset: { index: 0 } } });
   assert.equal(page.data.inputHint, '');
 });
@@ -954,7 +922,7 @@ test('D12 panel is bound on the calculator and restricted to development', () =>
 
 test('D13 native friend card restores an edited sunset on an independent calculator', () => {
   const template = fs.readFileSync(path.join(path.dirname(pagePath), 'index.wxml'), 'utf8');
-  assert.match(template, /<button open-type="share">分享给好友<\/button>/);
+  assert.match(template, /<button class="quick-share" open-type="share">分享给好友<\/button>/);
   const sender = loadIndexPage();
   sender.onLoad();
   sender.applyPreset({ currentTarget: { dataset: { index: 1 } } });
@@ -1085,4 +1053,88 @@ test('D15 poster menu handles unavailable APIs, failed actions, denied permissio
   assert.equal(previews.length, 4);
   assert.equal(page._toastCalls.length, toastCount);
   assert.equal(page._modalCalls.length, 1);
+});
+
+
+test('Homepage keeps all common controls ahead of the on-demand history and plans', () => {
+  const template = fs.readFileSync(path.join(__dirname, '../pages/index/index.wxml'), 'utf8');
+  const core = template.slice(0, template.indexOf('wx:if="{{inputHint}}"'));
+  assert.match(core, /aria-label="{{item.name}}" aria-pressed="{{selectedPresetIndex === index}}"/);
+  for (const field of ['duration', 'finalDuration', 'frameRate', 'interval', 'totalFrames']) {
+    assert.ok(core.includes('id="' + field + '"'));
+  }
+  assert.match(core, /bindtap="calculate">计算/);
+  assert.match(core, /disabled="{{!lastResult}}" bindtap="copyResult">复制/);
+  assert.match(core, /<button bindtap="reset">重置/);
+  assert.match(core, /bindtap="toggleHistory" aria-expanded="{{historyExpanded}}">历史/);
+  assert.match(core, /aria-label="更多操作"[^>]*bindtap="toggleDetails">•••/);
+  assert.match(template, /class="history" wx:if="{{historyExpanded}}"/);
+  assert.match(template, /wx:if="{{plansOpen && \(recentPlansUnavailable \|\| recentPlans.length\)}}" class="recent-plans"/);
+  assert.doesNotMatch(core, /open-type="share"|保存|方案|计划|参考/);
+});
+
+test('Homepage keeps three saved plans folded and closes history and menus when a result is loaded', () => {
+  const page = loadIndexPage();
+  page.onLoad();
+  assert.equal(page.data.inputHint, '');
+  for (const index of [0, 1, 2]) {
+    page.applyPreset({ currentTarget: { dataset: { index } } });
+    page.toggleDetails();
+    page.openPlanName();
+    page.editPlanName({ detail: { value: '测试计划' + index } });
+    page.saveCurrentPlan();
+  }
+  assert.equal(page.data.recentPlans.length, 3);
+  page.reset();
+  assert.equal(page.data.plansOpen, false);
+  assert.equal(page.data.historyExpanded, false);
+  assert.equal(page.data.detailsOpen, false);
+
+  page.toggleDetails();
+  page.togglePlans();
+  assert.equal(page.data.plansOpen, true);
+  assert.equal(page.data.detailsOpen, false);
+  page.toggleHistory();
+  assert.equal(page.data.plansOpen, false);
+  assert.equal(page.data.historyExpanded, true);
+  page.loadHistory({ currentTarget: { dataset: { index: 1 } } });
+  assert.equal(page.data.historyExpanded, false);
+  assert.equal(page.data.interval, '14.40');
+  assert.equal(page.data.recentPlans.length, 3);
+});
+
+test('Homepage menu opens and closes with and without a result', () => {
+  const page = loadIndexPage();
+  page.onLoad();
+  page.toggleDetails();
+  assert.equal(page.data.detailsOpen, true);
+  page.toggleDetails();
+  assert.equal(page.data.detailsOpen, false);
+  page.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  page.toggleDetails();
+  page.openPlanName();
+  page.toggleDetails();
+  assert.equal(page.data.planNameDraft, null);
+  assert.equal(page.data.detailsOpen, false);
+  page.toggleDetails();
+  page.usePlan();
+  assert.equal(page.data.detailsOpen, false);
+  assert.equal(page.data.interval, '14.40');
+  assert.deepEqual(page._toastCalls, []);
+});
+
+test('Homepage menu can close during poster generation without opening another menu', async () => {
+  const page = loadIndexPage();
+  page.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  page.toggleDetails();
+  let finishPoster;
+  page.generateShareImage = () => new Promise(resolve => { finishPoster = resolve; });
+  const generating = page.openShareImageActions();
+  assert.equal(page.data.shareImageGenerating, true);
+  page.toggleDetails();
+  finishPoster('/tmp/test-poster.png');
+  await generating;
+  assert.equal(page.data.detailsOpen, false);
+  assert.equal(page.data.shareImageGenerating, false);
+  assert.deepEqual(page._actionSheetCalls, []);
 });

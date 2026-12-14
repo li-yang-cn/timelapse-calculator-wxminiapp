@@ -1,202 +1,165 @@
 <view class="calculator-home">
-    <view wx:if="{{pendingShare}}" class="share-choice">
-        <view class="share-choice-dialog">
+    <view aria-hidden="{{detailsOpen}}">
+        <view class="sky">
+            <button wx:for="{{presets}}" wx:key="sceneKey" class="sky-item {{selectedPresetIndex === index ? 'chosen' : ''}}"
+                bindtap="applyPreset" data-index="{{index}}" aria-label="{{item.name}}" aria-pressed="{{selectedPresetIndex === index}}">{{item.emoji}}</button>
+        </view>
+        <view class="dial">
+            <view class="dial-row {{calculatedFields.duration ? 'derived' : ''}}">
+                <label for="duration">拍摄</label>
+                <input id="duration" aria-label="{{calculatedFields.duration ? '拍摄时长（分钟，自动计算）' : '拍摄时长（分钟）'}}"
+                    type="digit" placeholder="—" value="{{duration}}" bindinput="inputChange" />
+                <text class="dial-unit">分</text>
+                <text wx:if="{{calculatedFields.duration}}" class="derived-mark" aria-hidden="true">自动</text>
+            </view>
+            <view class="dial-row {{calculatedFields.finalDuration ? 'derived' : ''}}">
+                <label for="finalDuration">成片</label>
+                <input id="finalDuration" aria-label="{{calculatedFields.finalDuration ? '成片时长（秒，自动计算）' : '成片时长（秒）'}}"
+                    type="digit" placeholder="—" value="{{finalDuration}}" bindinput="inputChange" />
+                <text class="dial-unit">秒</text>
+                <text wx:if="{{calculatedFields.finalDuration}}" class="derived-mark" aria-hidden="true">自动</text>
+            </view>
+            <picker class="dial-picker" mode="selector" id="frameRate" bindchange="pickerChange" value="{{frameRateIndex}}" range="{{frameRates}}"
+                aria-label="帧速率，{{frameRate}} fps">
+                <view class="dial-row">
+                    <text class="dial-label">帧率</text>
+                    <text class="dial-value">{{frameRate}}</text>
+                    <text class="dial-unit">fps⌄</text>
+                </view>
+            </picker>
+            <view class="dial-row {{calculatedFields.interval ? 'derived' : ''}}">
+                <label for="interval">间隔</label>
+                <input id="interval" aria-label="{{calculatedFields.interval ? '拍摄间隔（秒，自动计算）' : '拍摄间隔（秒）'}}"
+                    type="digit" placeholder="—" value="{{interval}}" bindinput="inputChange" />
+                <text class="dial-unit">秒</text>
+                <text wx:if="{{calculatedFields.interval}}" class="derived-mark" aria-hidden="true">自动</text>
+            </view>
+            <view class="dial-row {{calculatedFields.totalFrames ? 'derived' : ''}}">
+                <label for="totalFrames">张数</label>
+                <input id="totalFrames" aria-label="{{calculatedFields.totalFrames ? '拍摄总张数（自动计算）' : '拍摄总张数'}}"
+                    type="number" placeholder="—" value="{{totalFrames}}" bindinput="inputChange" />
+                <text class="dial-unit">张</text>
+                <text wx:if="{{calculatedFields.totalFrames}}" class="derived-mark" aria-hidden="true">自动</text>
+            </view>
+        </view>
+        <view class="primary-row">
+            <button class="calc-button" bindtap="calculate">计算</button>
+            <button disabled="{{!lastResult}}" bindtap="copyResult">复制</button>
+            <button bindtap="reset">重置</button>
+            <button bindtap="toggleHistory" aria-expanded="{{historyExpanded}}">历史</button>
+            <button class="more" aria-label="更多操作" aria-expanded="{{detailsOpen}}" bindtap="toggleDetails">•••</button>
+        </view>
+        <view wx:if="{{inputHint}}" class="input-hint" aria-live="polite">{{inputHint}}</view>
+        <view wx:if="{{planBeingRecalculated}}" class="plan-recalculation section-heading">
+            <text>正在重新计算「{{planBeingRecalculated.name}}」</text>
+            <button bindtap="leavePlanRecalculation">退出编辑</button>
+        </view>
+        <view wx:if="{{pendingShare}}" class="share-choice">
             <view class="manual-title">载入好友的拍摄方案？</view>
-            <view>每隔 {{pendingShare.interval}} 秒拍一张，共 {{pendingShare.totalFrames}} 张。载入后将替换当前表单。</view>
-            <button type="primary" bindtap="chooseSharedPlan" data-entry-id="{{pendingShare.entryId}}" data-action="accept">载入方案</button>
-            <button bindtap="chooseSharedPlan" data-entry-id="{{pendingShare.entryId}}" data-action="reject">保留当前编辑</button>
-        </view>
-    </view>
-    <view class="page-heading">
-        <image class="page-logo" src="/images/logo.png" mode="aspectFit"></image>
-        <view class="title">延时摄影计算器</view>
-    </view>
-    <view class="functions">
-        <view wx:if="{{planBeingRecalculated}}" class="plan-recalculation">
-            <view>正在重新计算「{{planBeingRecalculated.name}}」</view>
-            <button bindtap="leavePlanRecalculation">退出计划编辑</button>
-        </view>
-        <view class="duration-fields">
-            <view class="duration-field">
-                <label for="duration">拍摄时长</label>
-                <view class="duration-control {{calculatedFields.duration ? 'calculated-row' : ''}}">
-                    <input class="input" id="duration" type="digit" placeholder="{{advancedExpanded ? '可留空' : '如 60'}}"
-                        placeholder-class="input-placeholder" value="{{duration}}" bindinput="inputChange" />
-                    <text class="duration-unit">分钟</text>
-                </view>
-                <text wx:if="{{calculatedFields.duration}}" class="duration-calculated">自动计算</text>
-            </view>
-            <view class="duration-field">
-                <label for="finalDuration">成片时长</label>
-                <view class="duration-control {{calculatedFields.finalDuration ? 'calculated-row' : ''}}">
-                    <input class="input" id="finalDuration" type="digit" placeholder="{{advancedExpanded ? '可留空' : '如 10'}}"
-                        placeholder-class="input-placeholder" value="{{finalDuration}}" bindinput="inputChange" />
-                    <text class="duration-unit">秒</text>
-                </view>
-                <text wx:if="{{calculatedFields.finalDuration}}" class="duration-calculated">自动计算</text>
-            </view>
-        </view>
-        <button class="advanced-toggle {{advancedExpanded ? 'disclosure-expanded' : ''}}"
-            aria-expanded="{{advancedExpanded}}" bindtap="toggleAdvanced">
-            <text>高级参数</text>
-            <view class="disclosure-status advanced-summary">
-                <block wx:if="{{!advancedExpanded}}">
-                    <text>{{frameRate}} fps</text>
-                    <text wx:if="{{!calculatedFields.interval ? interval : false}}"> · {{interval}} 秒间隔</text>
-                    <text wx:if="{{!calculatedFields.totalFrames ? totalFrames : false}}"> · {{totalFrames}} 张</text>
-                </block>
-            </view>
-        </button>
-        <block wx:if="{{advancedExpanded}}">
-            <view class="manual-tip">拍摄时长和拍摄间隔可一起填写，也可任选一项，搭配成片时长或总张数。</view>
-            <view class="advanced-row">
-                <text class="advanced-label">帧速率</text>
-                <picker class="advanced-picker" mode="selector" id="frameRate" bindchange="pickerChange"
-                    value="{{frameRateIndex}}" range="{{frameRates}}" aria-label="帧速率">
-                    <view class="advanced-control">
-                        <text class="advanced-value">{{frameRate}}</text>
-                        <text class="disclosure-status">fps</text>
-                    </view>
-                </picker>
-            </view>
-            <view class="advanced-row">
-                <label class="advanced-label" for="interval">拍摄间隔</label>
-                <view class="advanced-control {{calculatedFields.interval ? 'calculated-row' : ''}}">
-                    <input class="input" id="interval" type="digit" placeholder="可留空" placeholder-class="input-placeholder"
-                        value="{{interval}}" bindinput="inputChange" />
-                    <text class="advanced-unit">秒</text>
-                </view>
-                <text wx:if="{{calculatedFields.interval}}" class="advanced-calculated">自动</text>
-            </view>
-            <view class="advanced-row">
-                <label class="advanced-label" for="totalFrames">总张数</label>
-                <view class="advanced-control {{calculatedFields.totalFrames ? 'calculated-row' : ''}}">
-                    <input class="input" id="totalFrames" type="number" placeholder="可留空" placeholder-class="input-placeholder"
-                        value="{{totalFrames}}" bindinput="inputChange" />
-                    <text class="advanced-unit">张</text>
-                </view>
-                <text wx:if="{{calculatedFields.totalFrames}}" class="advanced-calculated">自动</text>
-            </view>
-        </block>
-        <view class="calculator-actions">
-            <button class="calc-button" bindtap="calculate">{{isCalculated || planBeingRecalculated ? '重新计算' : '计算'}}</button>
-            <button class="reset-button" bindtap="reset" wx:if="{{showResetButton}}">重置</button>
-        </view>
-        <view wx:if="{{inputHint}}" class="input-hint">{{inputHint}}</view>
-    </view>
-    <view class="conflict-panel" wx:if="{{conflict}}">
-        <view class="risk-title">参数冲突 · {{conflict.message}}</view>
-        <view class="risk-item">{{conflict.choices.length ? '选择要保留的参数，按所选依据重算。' : '当前组合无法重算，请返回修改参数。'}}</view>
-        <view wx:for="{{conflict.choices}}" wx:key="label" class="conflict-choice">
-            <view wx:for="{{item.changes}}" wx:for-item="change" wx:key="*this" class="risk-item">{{change}}</view>
-            <button bindtap="chooseConflictBasis" data-index="{{index}}">按{{item.label}}重算</button>
-        </view>
-        <button bindtap="cancelConflict">取消，保留输入</button>
-    </view>
-    <view class="shooting-result" wx:if="{{lastResult}}">
-        <view class="result-summary" id="calculation-result">每隔 <text>{{interval}} 秒</text>拍一张，共 <text>{{totalFrames}} 张</text></view>
-        <view wx:if="{{lastResult.interval % 1 !== 0}}" class="result-note">若设备不支持该小数间隔，可在高级参数中填写设备支持的间隔后重算。</view>
-        <view class="result-actions">
-            <button class="use-plan-button" bindtap="usePlan">使用方案</button>
-            <button class="copy-button" bindtap="copyResult">复制结果</button>
-            <button wx:if="{{planBeingRecalculated}}" disabled="{{!!conflict}}" bindtap="saveRecalculatedPlan">更新拍摄计划</button>
-            <button wx:elif="{{planNameDraft === null}}" bindtap="openPlanName">保存为拍摄计划</button>
-        </view>
-        <view wx:if="{{planNameDraft !== null}}" class="plan-save-form">
-            <label for="plan-name">计划名称</label>
-            <input id="plan-name" value="{{planNameDraft}}" maxlength="{{planNameLimit}}"
-                placeholder="例如：周末日落" bindinput="editPlanName" confirm-type="done" bindconfirm="saveCurrentPlan" />
-            <view class="result-note">计划保存在本机，可在「清单」编辑或再次使用。</view>
+            <view class="result-note">每隔 {{pendingShare.interval}} 秒拍一张，共 {{pendingShare.totalFrames}} 张。载入后将替换当前表单。</view>
             <view class="result-actions">
-                <button class="use-plan-button" bindtap="saveCurrentPlan">保存计划</button>
-                <button bindtap="cancelPlanSave">取消</button>
+                <button type="primary" bindtap="chooseSharedPlan" data-entry-id="{{pendingShare.entryId}}" data-action="accept">载入方案</button>
+                <button bindtap="chooseSharedPlan" data-entry-id="{{pendingShare.entryId}}" data-action="reject">保留当前编辑</button>
             </view>
         </view>
-        <view wx:if="{{selectedPreset}}" class="result-note scene-reference">
-            <view>{{selectedPreset.name}}参考 · {{selectedPreset.note}}</view>
-            <view>拍 {{selectedPreset.duration}} 分 · 成片 {{selectedPreset.finalDuration}} 秒 · {{selectedPreset.frameRate}} fps · 间隔 {{selectedPreset.intervalRange}}</view>
+        <view class="conflict-panel" wx:if="{{conflict}}">
+            <view class="risk-title">参数冲突 · {{conflict.message}}</view>
+            <view class="risk-item">{{conflict.choices.length ? '选择要保留的参数，按所选依据重算。' : '当前组合无法重算，请返回修改参数。'}}</view>
+            <view wx:for="{{conflict.choices}}" wx:key="label" class="conflict-choice">
+                <view wx:for="{{item.changes}}" wx:for-item="change" wx:key="*this" class="risk-item">{{change}}</view>
+                <button bindtap="chooseConflictBasis" data-index="{{index}}">按{{item.label}}重算</button>
+            </view>
+            <button bindtap="cancelConflict">取消，保留输入</button>
         </view>
-    </view>
-    <view class="risk-panel" wx:if="{{riskWarnings.length}}">
-        <view class="risk-title">拍摄提醒</view>
-        <block wx:for="{{riskWarnings}}" wx:key="index">
-            <view class="risk-item">{{item}}</view>
-        </block>
-        <button wx:if="{{!riskAcknowledged}}" bindtap="acknowledgeRisks">已了解拍摄提醒</button>
-        <view wx:else class="risk-item">已确认提醒</view>
-    </view>
-    <view class="share-actions" wx:if="{{lastResult}}">
-        <button open-type="share">分享给好友</button>
-        <button loading="{{shareImageGenerating}}" disabled="{{shareImageGenerating}}" bindtap="openShareImageActions">
-            {{shareImageGenerating ? '生成中' : '生成拍摄海报'}}
-        </button>
-    </view>
-    <view class="presets">
-        <button class="presets-toggle {{moreScenesExpanded ? 'disclosure-expanded' : ''}}"
-            aria-expanded="{{moreScenesExpanded}}" bindtap="toggleMoreScenes">
-            <text>场景预设</text>
-            <text class="disclosure-status presets-status">{{moreScenesExpanded ? '收起' : (selectedPreset ? selectedPreset.name + ' · 更换' : '选择场景')}}</text>
-        </button>
-        <view wx:if="{{moreScenesExpanded}}" class="scene-options">
-            <button wx:for="{{presets}}" wx:key="sceneKey"
-                class="scene-option {{selectedPresetIndex === index ? 'scene-option-active' : ''}}"
-                aria-pressed="{{selectedPresetIndex === index}}"
-                hover-class="scene-option-pressed" bindtap="applyPreset" data-index="{{index}}">
-                {{item.name}}
-            </button>
+        <view class="risk-panel" wx:if="{{riskWarnings.length}}" aria-live="polite">
+            <block wx:for="{{riskWarnings}}" wx:key="index">
+                <view class="risk-item">{{item}}</view>
+            </block>
+            <button wx:if="{{!riskAcknowledged}}" bindtap="acknowledgeRisks">已了解拍摄提醒</button>
+            <view wx:else class="risk-item">已确认提醒</view>
         </view>
-    </view>
-    <view wx:if="{{recentPlansUnavailable || recentPlans.length}}" class="recent-plans">
-        <view class="recent-plans-title">近期拍摄计划</view>
-        <view wx:if="{{recentPlansUnavailable}}" class="recent-plan-summary">
-            <view>暂时无法读取拍摄计划。</view>
-            <button bindtap="loadRecentPlans">重试</button>
-        </view>
-        <view wx:for="{{recentPlans}}" wx:for-item="plan" wx:key="id" class="recent-plan">
-            <view class="recent-plan-name">{{plan.name}}</view>
-            <view class="recent-plan-summary">{{plan.date || '未安排日期'}} · 每隔 {{plan.interval}} 秒拍一张，共 {{plan.totalFrames}} 张</view>
-            <view class="result-actions">
-                <button data-plan-id="{{plan.id}}" bindtap="copyRecentPlan">复制重拍</button>
-                <button data-plan-id="{{plan.id}}" bindtap="recalculateRecentPlan">重新计算</button>
+        <view class="history" wx:if="{{historyExpanded}}">
+            <view class="history-title">历史记录（最近10条）</view>
+            <view class="empty-history" wx:if="{{historyIsEmpty}}">暂无历史记录</view>
+            <block wx:else>
+                <view class="table-header">
+                    <view class="table-cell">拍摄时长</view>
+                    <view class="table-cell">成片时长</view>
+                    <view class="table-cell">帧速率</view>
+                    <view class="table-cell">拍摄间隔</view>
+                    <view class="table-cell">总张数</view>
+                </view>
+                <view class="history-list">
+                    <block wx:for="{{history}}" wx:key="index">
+                        <view wx:if="{{item}}" class="table-row" bindtap="loadHistory" data-index="{{index}}">
+                            <view class="table-cell">{{item.duration}} 分</view>
+                            <view class="table-cell">{{item.finalDuration}} 秒</view>
+                            <view class="table-cell">{{item.frameRate}} fps</view>
+                            <view class="table-cell">{{item.interval}} 秒</view>
+                            <view class="table-cell">{{item.totalFrames}}</view>
+                            <button class="copy-mini-button" catchtap="copyResult" data-index="{{index}}">复制</button>
+                        </view>
+                    </block>
+                </view>
+            </block>
+            <view class="history-actions">
+                <button class="clear-button" bindtap="clearcache">清空历史</button>
             </view>
         </view>
-    </view>
-</view>
-<view class="history">
-    <view class="history-bar" bindtap="toggleHistory">
-        <text class="history-title">历史记录（最近10条）</text>
-        <text class="history-toggle">{{historyExpanded ? '收起' : '展开'}}</text>
-    </view>
-    <block wx:if="{{historyExpanded}}">
-        <view class="empty-history" wx:if="{{historyIsEmpty}}">暂无历史记录</view>
-        <block wx:else>
-            <view class="table-header">
-                <view class="table-cell">拍摄时长</view>
-                <view class="table-cell">成片时长</view>
-                <view class="table-cell">帧速率</view>
-                <view class="table-cell">拍摄间隔</view>
-                <view class="table-cell">总张数</view>
-            </view>
-            <view class="history-list">
-                <block wx:for="{{history}}" wx:key="index">
-                    <view wx:if="{{item}}" class="table-row" bindtap="loadHistory" data-index="{{index}}">
-                        <view class="table-cell">{{item.duration}} 分</view>
-                        <view class="table-cell">{{item.finalDuration}} 秒</view>
-                        <view class="table-cell">{{item.frameRate}} fps</view>
-                        <view class="table-cell">{{item.interval}} 秒</view>
-                        <view class="table-cell">{{item.totalFrames}}</view>
-                        <button class="copy-mini-button" catchtap="copyResult" data-index="{{index}}">复制</button>
-                    </view>
-                </block>
-            </view>
-        </block>
-    </block>
-</view>
 
-<view class="buttons history-actions" wx:if="{{historyExpanded}}">
-    <button class="clear-button" bindtap="clearcache">清空历史</button>
+        <view wx:if="{{plansOpen && (recentPlansUnavailable || recentPlans.length)}}" class="recent-plans">
+            <view class="section-heading">
+                <text>近期拍摄计划</text>
+                <button bindtap="togglePlans">收起</button>
+            </view>
+            <view wx:if="{{recentPlansUnavailable}}" class="recent-plan-summary">
+                <view>暂时无法读取拍摄计划。</view>
+                <button bindtap="loadRecentPlans">重试</button>
+            </view>
+            <view wx:for="{{recentPlans}}" wx:for-item="plan" wx:key="id" class="recent-plan">
+                <view class="recent-plan-name">{{plan.name}}</view>
+                <view class="recent-plan-summary">{{plan.date || '未安排日期'}} · 每隔 {{plan.interval}} 秒拍一张，共 {{plan.totalFrames}} 张</view>
+                <view class="result-actions">
+                    <button data-plan-id="{{plan.id}}" bindtap="copyRecentPlan">复制重拍</button>
+                    <button data-plan-id="{{plan.id}}" bindtap="recalculateRecentPlan">重新计算</button>
+                </view>
+            </view>
+        </view>
+    </view>
+    <view wx:if="{{detailsOpen}}">
+        <view class="sheet-mask" bindtap="toggleDetails" aria-hidden="true"></view>
+        <view class="action-sheet" aria-role="dialog" aria-modal="true" aria-label="更多操作">
+            <view class="section-heading">
+                <text>{{selectedPreset ? selectedPreset.name : '拍摄方案'}}</text>
+                <button bindtap="toggleDetails">关闭</button>
+            </view>
+            <view wx:if="{{planNameDraft === null}}" class="quick-actions">
+                <button class="quick-share" open-type="share">分享给好友</button>
+                <button disabled="{{!lastResult || shareImageGenerating}}" loading="{{shareImageGenerating}}" bindtap="openShareImageActions">生成海报</button>
+                <button disabled="{{!lastResult}}" bindtap="usePlan">使用方案</button>
+                <button wx:if="{{planBeingRecalculated}}" disabled="{{!lastResult || !!conflict}}" bindtap="saveRecalculatedPlan">更新计划</button>
+                <button wx:else disabled="{{!lastResult}}" bindtap="openPlanName">保存计划</button>
+                <button wx:if="{{recentPlansUnavailable || recentPlans.length}}" bindtap="togglePlans">近期计划</button>
+            </view>
+            <view wx:if="{{planNameDraft !== null}}" class="plan-save-form">
+                <label for="plan-name">计划名称</label>
+                <input id="plan-name" value="{{planNameDraft}}" maxlength="{{planNameLimit}}"
+                    placeholder="例如：周末日落" bindinput="editPlanName" confirm-type="done" bindconfirm="saveCurrentPlan" />
+                <view class="result-note">计划保存在本机，可在「清单」编辑或再次使用。</view>
+                <view class="result-actions">
+                    <button class="use-plan-button" bindtap="saveCurrentPlan">保存计划</button>
+                    <button bindtap="cancelPlanSave">取消</button>
+                </view>
+            </view>
+            <view wx:if="{{lastResult && lastResult.interval % 1 !== 0}}" class="result-note">若设备不支持该小数间隔，修改拍摄间隔后重算。</view>
+            <view wx:if="{{lastResult && selectedPreset}}" class="result-note">
+                <view>{{selectedPreset.note}}</view>
+                <view>参考值 · {{selectedPreset.duration}} 分 · {{selectedPreset.finalDuration}} 秒 · {{selectedPreset.frameRate}} fps · 间隔 {{selectedPreset.intervalRange}}</view>
+            </view>
+            <view wx:else class="result-note">拍摄时长和拍摄间隔可一起填写，也可任选一项，搭配成片时长或总张数。</view>
+        </view>
+    </view>
 </view>
-
 <view wx:if="{{developerTools}}" class="history">
     <view class="history-title">开发者自测 · 分享方案</view>
     <button disabled="{{!lastResult}}" bindtap="exportSelfTestPath">生成当前方案路径</button>
