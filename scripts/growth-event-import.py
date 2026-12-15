@@ -18,6 +18,10 @@ EVENT_ID = re.compile(r'evt_[a-z0-9]+_[a-z0-9]+_[a-z0-9]+')
 APP_VERSION = re.compile(r'[0-9]{1,8}(?:\.[0-9]{1,8}){2}')
 ENVIRONMENTS = ('develop', 'trial', 'release', 'unknown')
 SHARE_EVENTS = ('share_intent', 'shared_plan_open', 'plan_effective_use')
+USAGE_EVENTS = ('entry_open', 'page_view', 'plan_effective_use')
+EFFECTIVE_ACTIONS = ('calculate', 'use_plan', 'copy_result', 'save_plan', 'reuse_plan')
+SCENE_KEYS = ('clouds', 'sunset', 'stars', 'traffic', 'crowd', 'plants')
+CHANNEL_CAMPAIGNS = {'tutorial': 'sunset', 'photo_club': 'sunset_walk'}
 SHARE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 SHANGHAI = timezone(timedelta(hours=8))
 LEGACY_FIELDS = ('timestamp', 'level', 'url', 'traceid', 'event', 'sessionId',
@@ -264,9 +268,7 @@ def read_share_events(path, db, end, environment, counts):
             batch = payload.get('shareBatch') if name != 'plan_effective_use' else None
             if name != 'plan_effective_use' and not runtime_id(batch, 'share'):
                 raise ValueError('无效分享批次')
-            if name == 'plan_effective_use' and payload.get('action') not in (
-                'calculate', 'use_plan', 'copy_result', 'save_plan', 'reuse_plan'
-            ):
+            if name == 'plan_effective_use' and payload.get('action') not in EFFECTIVE_ACTIONS:
                 raise ValueError('无效方案使用动作')
         except (ValueError, RecursionError):
             counts['badLines'] += 1
@@ -284,10 +286,9 @@ def read_share_events(path, db, end, environment, counts):
     return [record for key, record in events.items() if key not in conflicts]
 
 
-def report_missing_days(path, start, end, events, counts):
+def report_missing_days(path, start, end, event_days, counts, message_days=None):
     complete = set()
     incomplete = set()
-    event_days = {datetime.fromtimestamp(event[0] // 1000, SHANGHAI).date() for event in events}
     for row in read_rows(path, counts):
         try:
             day = parse_date(row.get('report_date'))
@@ -298,7 +299,8 @@ def report_missing_days(path, start, end, events, counts):
             total = row.get('realtime_log_total')
             # One monitor log entry can contain several structured messages.
             if (row.get('status') == 'complete' and type(total) is int and
-                    (total > 0 or (total == 0 and day not in event_days))):
+                    ((total > 0 and (message_days is None or day in message_days)) or
+                     (total == 0 and day not in event_days))):
                 complete.add(day)
             else:
                 incomplete.add(day)
@@ -361,7 +363,8 @@ def run_share_report(args, start, end):
     run_counts = Counter(badLines=0)
     with closing(sqlite3.connect(args.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         events = read_share_events(args.input, db, end, args.environment, event_counts)
-    missing = report_missing_days(args.runs, start, end, events, run_counts)
+    event_days = {datetime.fromtimestamp(event[0] // 1000, SHANGHAI).date() for event in events}
+    missing = report_missing_days(args.runs, start, end, event_days, run_counts)
     identity = coverage(len(events), sum(event[2] is not None for event in events))
     observed = diagnostics = None
     if args.verified_identity and identity['withDigest']:
@@ -383,6 +386,195 @@ def run_share_report(args, start, end):
         'events': dict(event_counts), 'badRunLines': run_counts['badLines'],
         'observed': observed, 'diagnostics': diagnostics,
         'conversionRate': observed['matureConvertedPairs'] / observed['maturePairs'] if status == 'ready' else None,
+    }
+
+
+def usage_dimensions(name, app_version, payload):
+    source = payload.get('currentSource') if name == 'entry_open' else None
+    source = source if isinstance(source, dict) else {}
+    channel, campaign = source.get('channel'), source.get('campaign')
+    if not isinstance(channel, str) or channel not in CHANNEL_CAMPAIGNS:
+        channel = 'unknown'
+    if campaign != CHANNEL_CAMPAIGNS.get(channel):
+        campaign = None
+    scene = payload.get('sceneKey')
+    return (channel, campaign or 'unknown', app_version or 'unknown',
+            scene if scene in SCENE_KEYS else 'unknown')
+
+
+def read_usage_events(path, db, history_start, end, environment, counts):
+    first_day = history_start.isoformat()
+    imported = {key: (day, name, version, subject) for key, day, name, version, subject in db.execute('''
+        SELECT event_key, report_date, event, app_version, subject_digest FROM events
+        LEFT JOIN event_identities USING (event_version, event_key)
+        WHERE event_version = 1 AND environment = ? AND report_date <= ? AND event IN (?, ?, ?)
+        ''', (environment, end.isoformat(), *USAGE_EVENTS))}
+    counts['unscopedImportedEvents'], = db.execute('''SELECT COUNT(*) FROM events
+        WHERE report_date BETWEEN ? AND ? AND event IN (?, ?, ?)
+        AND (event_version != 1 OR environment IS NULL OR environment = 'unknown')''',
+                                                  (first_day, end.isoformat(), *USAGE_EVENTS)).fetchone()
+    expected = {key for key, match in imported.items() if match[0] >= first_day}
+    events = {}
+    conflicts = set()
+    message_days = set()
+    for row in read_rows(path, counts):
+        try:
+            day = parse_date(row.get('report_date'))
+            if not history_start <= day <= end:
+                continue
+            message_days.add(day)
+            event = event_from_row(row)
+            if event is None or event.get('event') not in USAGE_EVENTS:
+                continue
+            event_environment = event.get('environment')
+            if event_environment in ENVIRONMENTS[:3] and event_environment != environment:
+                continue
+            if event_environment != environment or type(event.get('eventVersion')) is not int or event['eventVersion'] != 1:
+                raise ValueError('无法确认回访事件环境或版本')
+            key = event_key(row, event, day.isoformat(), 1)
+            match = imported.get(key)
+            if match and match[0] != day.isoformat():
+                counts['duplicates'] += 1
+                continue
+            occurred = event.get('ts')
+            if type(occurred) is not int or not day_start_ms(day) <= occurred < day_start_ms(day + timedelta(days=1)):
+                raise ValueError('事件时间与统计日不符')
+            name = event['event']
+            payload = event.get('payload')
+            if not isinstance(payload, dict):
+                raise ValueError('无效回访事件参数')
+            if name == 'plan_effective_use' and (not runtime_id(payload.get('planId'), 'plan') or
+                                                 payload.get('action') not in EFFECTIVE_ACTIONS):
+                raise ValueError('无效方案使用动作')
+            version = event.get('appVersion')
+            version = version if isinstance(version, str) and APP_VERSION.fullmatch(version) else None
+            fingerprint = digest(event)
+        except (ValueError, RecursionError):
+            counts['badLines'] += 1
+            continue
+        matches_import = match and match[:3] == (day.isoformat(), name, version)
+        subject = match[3] if matches_import else None
+        record = (day, occurred, name, subject, usage_dimensions(name, version, payload))
+        if key in events:
+            counts['duplicates'] += 1
+            if events[key][0] != fingerprint:
+                conflicts.add(key)
+        else:
+            events[key] = fingerprint, record
+            if not matches_import:
+                counts['unmatchedExportEvents'] += 1
+    counts['conflictingEventIds'] = len(conflicts)
+    counts['missingImportedEvents'] = len(expected - events.keys())
+    events = [record for key, (_, record) in sorted(events.items()) if key not in conflicts]
+    # A zero-log run also needs to agree with any metrics events known to the database.
+    event_days = message_days | {parse_date(imported[key][0]) for key in expected}
+    return events, event_days, message_days
+
+
+def first_visit_totals(visitors, users):
+    return {'visitors': visitors, 'firstEffectiveUsers': users, 'rate': users / visitors if visitors else None}
+
+
+def summarize_usage(events, start, end):
+    first_visit = {}
+    first_use = {}
+    next_visit = {}
+    next_use = {}
+    active = defaultdict(set)
+    order = {name: index for index, name in enumerate(USAGE_EVENTS)}
+    for day, _, name, subject, dimensions in sorted(events, key=lambda row: (row[1], order[row[2]])):
+        first_visit.setdefault(subject, (day, dimensions))
+        if subject in first_use and first_use[subject] < day:
+            next_visit.setdefault(subject, day)
+        if name == 'plan_effective_use':
+            first_use.setdefault(subject, day)
+            if first_use[subject] < day:
+                next_use.setdefault(subject, day)
+            active[day].add(subject)
+
+    visitors = defaultdict(Counter)
+    activated = defaultdict(Counter)
+    for subject, (day, dimensions) in first_visit.items():
+        if day >= start:
+            visitors[day][dimensions] += 1
+            activated[day][dimensions] += int(first_use.get(subject) == day)
+    cohorts = defaultdict(list)
+    for subject, day in first_use.items():
+        if day >= start:
+            cohorts[day].append(subject)
+
+    daily = {}
+    dimensions = ('channel', 'campaign', 'appVersion', 'sceneKey')
+    for offset in range((end - start).days + 1):
+        day = start + timedelta(days=offset)
+        first_count = len(cohorts.get(day, ()))
+        daily[day.isoformat()] = {
+            'effectiveDau': len(active[day]),
+            'firstEffectiveUsers': first_count,
+            'returningEffectiveUsers': len(active[day]) - first_count,
+            'firstVisit': first_visit_totals(sum(visitors[day].values()), sum(activated[day].values())),
+            'firstVisitBreakdown': [
+                {**dict(zip(dimensions, group)), **first_visit_totals(count, activated[day][group])}
+                for group, count in sorted(visitors[day].items())
+            ],
+        }
+
+    retention = {}
+    after_settlement = end + timedelta(days=1)
+    for days in (7, 28):
+        by_date = {}
+        mature = pending = returned = returned_effectively = 0
+        for day, subjects in sorted(cohorts.items()):
+            if (end - day).days < days:
+                pending += len(subjects)
+                by_date[day.isoformat()] = {'status': 'awaiting_maturity', 'users': len(subjects),
+                                           'returnedUsers': None, 'effectiveReturnUsers': None}
+                continue
+            deadline = day + timedelta(days=days)
+            visits = sum(next_visit.get(subject, after_settlement) <= deadline for subject in subjects)
+            uses = sum(next_use.get(subject, after_settlement) <= deadline for subject in subjects)
+            mature += len(subjects)
+            returned += visits
+            returned_effectively += uses
+            by_date[day.isoformat()] = {'status': 'ready', 'users': len(subjects),
+                                       'returnedUsers': visits, 'effectiveReturnUsers': uses}
+        retention[str(days)] = {
+            'status': 'ready' if mature else 'awaiting_maturity' if pending else 'no_cohort',
+            'matureUsers': mature, 'pendingUsers': pending,
+            'returnedUsers': returned, 'effectiveReturnUsers': returned_effectively,
+            'returnRate': returned / mature if mature else None,
+            'effectiveReturnRate': returned_effectively / mature if mature else None,
+            'byFirstEffectiveDate': by_date,
+        }
+    return daily, retention
+
+
+def run_usage_report(args, start, end):
+    if args.runs is None or args.environment is None or args.history_start is None or args.monitor_sqlite:
+        raise ValueError('使用与回访报表需要脱敏事件 JSONL、D06 分析库、--runs、--environment 和 --history-start')
+    history_start = parse_date(args.history_start)
+    if history_start > start:
+        raise ValueError('历史起始日须早于或等于报表起始日')
+    event_counts = Counter(badLines=0, duplicates=0, unmatchedExportEvents=0)
+    run_counts = Counter(badLines=0)
+    with closing(sqlite3.connect(args.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        db.execute('BEGIN')
+        events, event_days, message_days = read_usage_events(args.input, db, history_start, end, args.environment, event_counts)
+    missing = report_missing_days(args.runs, history_start, end, event_days, run_counts, message_days)
+    identity = coverage(len(events), sum(isinstance(event[3], bytes) and len(event[3]) == 32 for event in events))
+    if not args.verified_identity or (events and not identity['withDigest']):
+        status = 'identity_unavailable'
+    elif (missing or identity['withoutDigest'] or event_counts['badLines'] or event_counts['conflictingEventIds'] or
+          event_counts['missingImportedEvents'] or event_counts['unscopedImportedEvents'] or run_counts['badLines']):
+        status = 'incomplete'
+    else:
+        status = 'ready'
+    daily, retention = summarize_usage(events, start, end) if status == 'ready' else (None, None)
+    return {
+        'historyStartDate': history_start.isoformat(), 'startDate': start.isoformat(), 'settledThrough': end.isoformat(),
+        'timezone': 'Asia/Shanghai', 'environment': args.environment, 'status': status,
+        'missingCollectionDates': missing, 'identityCoverage': identity,
+        'events': dict(event_counts), 'badRunLines': run_counts['badLines'], 'daily': daily, 'retention': retention,
     }
 
 
@@ -445,31 +637,39 @@ def run(args, start, end):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='导入监控事件，或从脱敏消息和 D06 分析库生成分享报表。')
+    parser = argparse.ArgumentParser(description='导入监控事件，或从脱敏消息和 D06 分析库生成分享、使用与回访报表。')
     parser.add_argument('input', type=Path, help='监控 JSONL 导出或配合 --monitor-sqlite 使用的监控 SQLite')
-    parser.add_argument('database', type=Path, help='导入时为独立输出库，分享报表时为只读 D06 分析库')
+    parser.add_argument('database', type=Path, help='导入时为独立输出库，报表时为只读 D06 分析库')
     parser.add_argument('start_date', help='起始日期 YYYY-MM-DD，含当日')
     parser.add_argument('end_date', help='结束日期 YYYY-MM-DD，含当日')
     parser.add_argument('--runs', type=Path, help='可选的 runs.jsonl，用于识别已采集的无事件日期')
     parser.add_argument('--monitor-sqlite', action='store_true',
                         help='只读监控 SQLite 消息表，使用服务端 GROWTH_IDENTITY_KEY 生成身份摘要')
-    parser.add_argument('--share-report', action='store_true',
-                        help='只读分享报表，起始日为接收 cohort 下界，结束日为最后已结算日')
-    parser.add_argument('--environment', choices=ENVIRONMENTS[:3], help='分享报表使用的单一运行环境')
+    reports = parser.add_mutually_exclusive_group()
+    reports.add_argument('--share-report', action='store_true',
+                         help='只读分享报表，起始日为接收 cohort 下界，结束日为最后已结算日')
+    reports.add_argument('--usage-report', action='store_true',
+                         help='只读使用与回访报表，起始日为输出下界，结束日为最后已结算日')
+    parser.add_argument('--history-start', help='使用与回访报表的完整可观测历史起始日 YYYY-MM-DD')
+    parser.add_argument('--environment', choices=ENVIRONMENTS[:3], help='报表使用的单一运行环境')
     parser.add_argument('--verified-identity', action='store_true',
-                        help='已完成 D06 身份语义和稳定性核验，可输出分享接收人数口径')
+                        help='已完成 D06 身份语义和稳定性核验，可输出去重人数')
     args = parser.parse_args()
     try:
         start, end = parse_date(args.start_date), parse_date(args.end_date)
         if start > end:
             raise ValueError('起始日期须早于或等于结束日期')
+        if args.history_start is not None and not args.usage_report:
+            raise ValueError('--history-start 仅供使用与回访报表使用')
+        if (args.share_report or args.usage_report) and end == date.max:
+            raise ValueError('结束日须早于 9999-12-31')
         if args.share_report:
-            if end == date.max:
-                raise ValueError('结束日须早于 9999-12-31')
             report = run_share_report(args, start, end)
+        elif args.usage_report:
+            report = run_usage_report(args, start, end)
         else:
             if args.environment or args.verified_identity:
-                raise ValueError('--environment 和 --verified-identity 仅供分享报表使用')
+                raise ValueError('--environment 和 --verified-identity 仅供只读报表使用')
             report = run(args, start, end)
         print(json.dumps(report, ensure_ascii=False, indent=2))
     except ValueError as error:

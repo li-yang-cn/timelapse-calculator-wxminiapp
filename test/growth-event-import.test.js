@@ -264,6 +264,192 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert.equal(truncated.conversionRate, null);
 });
 
+test('D23 counts effective users and mature natural-day return windows from synthetic data', (t) => {
+    const { write, database } = makeWorkspace(t);
+    const directory = path.dirname(database);
+    const monitor = path.join(directory, 'synthetic-usage.sqlite');
+    const env = { ...process.env };
+    delete env.GROWTH_IDENTITY_KEY;
+    const history = '2026-10-30';
+    const start = '2026-11-01';
+    const end = '2026-11-29';
+    const future = '2026-11-30';
+    const rows = [];
+    const subject = code => `synthetic-d23-${code}`;
+    const add = (day, clock, user, event, payload = {}, environment = 'trial') => {
+        const report_date = typeof day === 'string' ? day : `2026-11-${String(day).padStart(2, '0')}`;
+        const message = '[EVENT] ' + JSON.stringify({
+            event, eventVersion: 1, eventId: `evt_d23_synthetic_${rows.length.toString(36)}`, environment,
+            appVersion: '1.2.0', ts: Date.parse(`${report_date}T${clock}:00+08:00`), payload
+        });
+        const row = { report_date, message, openid: user && subject(user) };
+        rows.push(row);
+        return row;
+    };
+    const use = (day, clock, user, action = 'use_plan', environment = 'trial') =>
+        add(day, clock, user, 'plan_effective_use', { action, planId: 'plan_d23_synthetic_1' }, environment);
+    const page = (day, clock, user) => add(day, clock, user, 'page_view');
+    const entry = (day, user, channel, campaign, sceneKey) =>
+        add(day, '00:01', user, 'entry_open', { currentSource: { channel, campaign }, sceneKey });
+
+    entry(history, 'D', 'tutorial', 'sunset', 'sunset');
+    use('2026-10-31', '23:59', 'old');
+    use(1, '00:00', 'old', 'reuse_plan');
+    entry(1, 'A', 'tutorial', 'sunset', 'sunset');
+    entry(1, 'F', 'tutorial', 'sunset', 'sunset');
+    entry(1, 'B', 'photo_club', 'sunset_walk', 'sunset');
+    entry(1, 'C', 'unapproved-name', 'unapproved-campaign', 'unapproved-scene');
+    const replay = use(1, '00:02', 'A', 'calculate');
+    use(1, '00:03', 'B', 'copy_result');
+    use(1, '23:59', 'C', 'save_plan');
+    page(1, '23:59', 'C');
+    use(1, '23:59', 'C', 'reuse_plan');
+    add(1, '00:02', 'F', 'calculate_success', { source: 'preset' });
+    use(1, '00:02', 'release-only', 'use_plan', 'release');
+    use(2, '00:01', 'D');
+    page(8, '23:59', 'A');
+    page(9, '00:00', 'B');
+    use(9, '23:59', 'D');
+    use(23, '00:01', 'E');
+    use(24, '00:01', 'E');
+    use(end, '00:00', 'A');
+    use(end, '23:59', 'A');
+    use(future, '00:00', 'B');
+    rows.push(replay, { ...replay, report_date: '2026-11-03' });
+    rows.push({ report_date: '2026-11-12', message: '[DEBUG] synthetic collection' });
+
+    const jsonl = items => items.map(item => JSON.stringify(item)).join('\n');
+    const messages = items => write('usage-messages.jsonl', jsonl(items.map(({ report_date, message }) => ({
+        report_date, message
+    }))));
+    const runs = Array.from({ length: 31 }, (_, offset) => {
+        const report_date = new Date(Date.parse(history) + offset * 86400000).toISOString().slice(0, 10);
+        return { report_date, status: 'complete', realtime_log_total: Number(rows.some(row => row.report_date === report_date)) };
+    });
+    const runsFile = items => write('usage-runs.jsonl', jsonl(items));
+
+    function importRows(source, output) {
+        python(`
+import json, sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("DROP TABLE IF EXISTS realtime_log_messages")
+    db.execute("""CREATE TABLE realtime_log_messages (
+        report_date TEXT, message_id INTEGER, timestamp INTEGER, level INTEGER,
+        url TEXT, traceid TEXT, marker TEXT, message TEXT, openid TEXT)""")
+    db.executemany("""INSERT INTO realtime_log_messages
+        (report_date, message_id, message, openid) VALUES (?, ?, ?, ?)""", [
+            (row['report_date'], index, row['message'], row.get('openid'))
+            for index, row in enumerate(json.load(sys.stdin))
+        ])
+`, monitor, JSON.stringify(source));
+        const result = runPython(directory, [CLI, monitor, output, history, future, '--monitor-sqlite'], {
+            ...env, GROWTH_IDENTITY_KEY: randomBytes(32).toString('hex')
+        });
+        assert.equal(result.status, 0, result.stderr);
+    }
+
+    importRows(rows, database);
+    const dbBefore = fs.readFileSync(database);
+    function report({ source = rows, collection = runs, db = database, verified = true,
+        from = start, through = end, historyStart = history } = {}) {
+        const args = [CLI, messages(source), db, from, through, '--usage-report', '--environment', 'trial',
+            '--history-start', historyStart, '--runs', runsFile(collection)];
+        if (verified) args.push('--verified-identity');
+        const result = runPython(directory, args, env);
+        assert.equal(result.status, 0, result.stderr);
+        assert.doesNotMatch(result.stdout, /synthetic-d23|evt_d23|plan_d23|unapproved-/);
+        return JSON.parse(result.stdout);
+    }
+
+    const result = report();
+    assert.equal(result.status, 'ready');
+    assert.equal(result.timezone, 'Asia/Shanghai');
+    assert.equal(result.events.duplicates, 2);
+    assert.equal(result.identityCoverage.ratio, 1);
+    assert.equal(result.daily[history], undefined);
+    assert.equal(result.daily[future], undefined);
+    assert.deepEqual(result.daily[start], {
+        effectiveDau: 4, firstEffectiveUsers: 3, returningEffectiveUsers: 1,
+        firstVisit: { visitors: 4, firstEffectiveUsers: 3, rate: 0.75 },
+        firstVisitBreakdown: [
+            { channel: 'photo_club', campaign: 'sunset_walk', appVersion: '1.2.0', sceneKey: 'sunset',
+                visitors: 1, firstEffectiveUsers: 1, rate: 1 },
+            { channel: 'tutorial', campaign: 'sunset', appVersion: '1.2.0', sceneKey: 'sunset',
+                visitors: 2, firstEffectiveUsers: 1, rate: 0.5 },
+            { channel: 'unknown', campaign: 'unknown', appVersion: '1.2.0', sceneKey: 'unknown',
+                visitors: 1, firstEffectiveUsers: 1, rate: 1 }
+        ]
+    });
+    assert.equal(result.daily['2026-11-02'].firstEffectiveUsers, 1);
+    assert.equal(result.daily['2026-11-02'].firstVisit.visitors, 0);
+    assert.equal(result.daily['2026-11-08'].effectiveDau, 0);
+    assert.equal(result.daily[end].returningEffectiveUsers, 1);
+    const { '7': seven, '28': twentyEight } = result.retention;
+    assert.deepEqual(seven, {
+        status: 'ready', matureUsers: 4, pendingUsers: 1, returnedUsers: 2, effectiveReturnUsers: 1,
+        returnRate: 0.5, effectiveReturnRate: 0.25,
+        byFirstEffectiveDate: {
+            [start]: { status: 'ready', users: 3, returnedUsers: 1, effectiveReturnUsers: 0 },
+            '2026-11-02': { status: 'ready', users: 1, returnedUsers: 1, effectiveReturnUsers: 1 },
+            '2026-11-23': { status: 'awaiting_maturity', users: 1, returnedUsers: null, effectiveReturnUsers: null }
+        }
+    });
+    assert.equal(twentyEight.matureUsers, 3);
+    assert.equal(twentyEight.pendingUsers, 2);
+    assert.equal(twentyEight.returnedUsers, 2);
+    assert.equal(twentyEight.effectiveReturnUsers, 1);
+    assert.equal(twentyEight.returnRate, 2 / 3);
+    assert.equal(twentyEight.effectiveReturnRate, 1 / 3);
+    assert.deepEqual(report({ source: [...rows].reverse() }), result);
+    const immature = report({ through: '2026-11-28' }).retention['28'];
+    assert.equal(immature.status, 'awaiting_maturity');
+    assert.equal(immature.pendingUsers, 5);
+    assert.equal(immature.returnRate, null);
+
+    function assertSuppressed(incomplete, status = 'incomplete') {
+        assert.equal(incomplete.status, status);
+        assert.equal(incomplete.daily, null);
+        assert.equal(incomplete.retention, null);
+    }
+    assertSuppressed(report({ verified: false }), 'identity_unavailable');
+    const gap = report({ collection: runs.filter(row => row.report_date !== history) });
+    assertSuppressed(gap);
+    assert.deepEqual(gap.missingCollectionDates, [history]);
+    const truncated = report({ source: rows.filter(row => row !== rows[1]) });
+    assertSuppressed(truncated);
+    assert.equal(truncated.events.missingImportedEvents, 1);
+    const noMessages = report({ source: rows.filter(row => row.report_date !== '2026-11-12') });
+    assertSuppressed(noMessages);
+    assert.deepEqual(noMessages.missingCollectionDates, ['2026-11-12']);
+    const conflictingRun = report({ collection: [...runs, { report_date: start, status: 'complete', realtime_log_total: 0 }] });
+    assertSuppressed(conflictingRun);
+    assert.deepEqual(conflictingRun.missingCollectionDates, [start]);
+    const conflictingEvent = report({ source: [...rows, { ...replay, message: replay.message.replace('calculate', 'save_plan') }] });
+    assertSuppressed(conflictingEvent);
+    assert.equal(conflictingEvent.events.conflictingEventIds, 1);
+
+    const unidentified = add(4, '12:00', null, 'page_view');
+    const withUnknown = path.join(directory, 'partial-usage.sqlite');
+    runs.find(row => row.report_date === unidentified.report_date).realtime_log_total = 1;
+    const unmatched = report();
+    assertSuppressed(unmatched);
+    assert.equal(unmatched.events.unmatchedExportEvents, 1);
+    importRows(rows, withUnknown);
+    const partial = report({ db: withUnknown });
+    assertSuppressed(partial);
+    assert.equal(partial.identityCoverage.withoutDigest, 1);
+    assert.equal(partial.events.unmatchedExportEvents, 0);
+
+    const zero = '2026-11-15';
+    const empty = report({ from: zero, through: zero, historyStart: zero, source: [] });
+    assert.equal(empty.status, 'ready');
+    assert.equal(empty.identityCoverage.ratio, null);
+    assert.equal(empty.daily[zero].effectiveDau, 0);
+    assert.equal(empty.retention['7'].status, 'no_cohort');
+    assert.equal(empty.retention['7'].returnRate, null);
+    assert.deepEqual(fs.readFileSync(database), dbBefore);
+});
+
 test('D06 imports monitor SQLite via the CLI and reports coverage without exposing identities', (t) => {
     const env = { ...process.env };
     delete env.GROWTH_IDENTITY_KEY;
