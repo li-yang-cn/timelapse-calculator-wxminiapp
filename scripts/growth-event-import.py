@@ -22,6 +22,9 @@ USAGE_EVENTS = ('entry_open', 'page_view', 'plan_effective_use')
 EFFECTIVE_ACTIONS = ('calculate', 'use_plan', 'copy_result', 'save_plan', 'reuse_plan')
 SCENE_KEYS = ('clouds', 'sunset', 'stars', 'traffic', 'crowd', 'plants')
 CHANNEL_CAMPAIGNS = {'tutorial': 'sunset', 'photo_club': 'sunset_walk'}
+UNKNOWN_SOURCE = ('unknown', 'unknown')
+COST_FIELDS = {'materialMinutes': 'material_minutes', 'activityMinutes': 'activity_minutes',
+               'directCostFen': 'direct_cost_fen'}
 SHARE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 SHANGHAI = timezone(timedelta(hours=8))
 LEGACY_FIELDS = ('timestamp', 'level', 'url', 'traceid', 'event', 'sessionId',
@@ -77,9 +80,11 @@ def event_key(row, event, event_date, version):
     return digest([event_date, projection])
 
 
-def read_rows(path, counts):
+def read_rows(path, counts, checksum=None):
     with path.open('rb') as source:
         for line in source:
+            if checksum is not None:
+                checksum.update(line)
             if not line.strip():
                 continue
             try:
@@ -286,10 +291,10 @@ def read_share_events(path, db, end, environment, counts):
     return [record for key, record in events.items() if key not in conflicts]
 
 
-def report_missing_days(path, start, end, event_days, counts, message_days=None):
+def report_missing_days(path, start, end, event_days, counts, message_days=None, checksum=None):
     complete = set()
     incomplete = set()
-    for row in read_rows(path, counts):
+    for row in read_rows(path, counts, checksum):
         try:
             day = parse_date(row.get('report_date'))
         except ValueError:
@@ -402,7 +407,7 @@ def usage_dimensions(name, app_version, payload):
             scene if scene in SCENE_KEYS else 'unknown')
 
 
-def read_usage_events(path, db, history_start, end, environment, counts):
+def read_usage_events(path, db, history_start, end, environment, counts, checksum=None):
     first_day = history_start.isoformat()
     imported = {key: (day, name, version, subject) for key, day, name, version, subject in db.execute('''
         SELECT event_key, report_date, event, app_version, subject_digest FROM events
@@ -417,7 +422,7 @@ def read_usage_events(path, db, history_start, end, environment, counts):
     events = {}
     conflicts = set()
     message_days = set()
-    for row in read_rows(path, counts):
+    for row in read_rows(path, counts, checksum):
         try:
             day = parse_date(row.get('report_date'))
             if not history_start <= day <= end:
@@ -454,7 +459,8 @@ def read_usage_events(path, db, history_start, end, environment, counts):
             continue
         matches_import = match and match[:3] == (day.isoformat(), name, version)
         subject = match[3] if matches_import else None
-        record = (day, occurred, name, subject, usage_dimensions(name, version, payload))
+        action = payload.get('action') if name == 'plan_effective_use' else None
+        record = (day, occurred, name, subject, usage_dimensions(name, version, payload), action)
         if key in events:
             counts['duplicates'] += 1
             if events[key][0] != fingerprint:
@@ -475,14 +481,18 @@ def first_visit_totals(visitors, users):
     return {'visitors': visitors, 'firstEffectiveUsers': users, 'rate': users / visitors if visitors else None}
 
 
+def ordered_usage_events(events):
+    order = {name: index for index, name in enumerate(USAGE_EVENTS)}
+    return sorted(events, key=lambda row: (row[1], order[row[2]]))
+
+
 def summarize_usage(events, start, end):
     first_visit = {}
     first_use = {}
     next_visit = {}
     next_use = {}
     active = defaultdict(set)
-    order = {name: index for index, name in enumerate(USAGE_EVENTS)}
-    for day, _, name, subject, dimensions in sorted(events, key=lambda row: (row[1], order[row[2]])):
+    for day, _, name, subject, dimensions, _ in ordered_usage_events(events):
         first_visit.setdefault(subject, (day, dimensions))
         if subject in first_use and first_use[subject] < day:
             next_visit.setdefault(subject, day)
@@ -549,18 +559,20 @@ def summarize_usage(events, start, end):
     return daily, retention
 
 
-def run_usage_report(args, start, end):
+def load_usage_report(args, start, end, checksums=None):
     if args.runs is None or args.environment is None or args.history_start is None or args.monitor_sqlite:
-        raise ValueError('使用与回访报表需要脱敏事件 JSONL、D06 分析库、--runs、--environment 和 --history-start')
+        raise ValueError('报表需要脱敏事件 JSONL、D06 分析库、--runs、--environment 和 --history-start')
     history_start = parse_date(args.history_start)
     if history_start > start:
         raise ValueError('历史起始日须早于或等于报表起始日')
     event_counts = Counter(badLines=0, duplicates=0, unmatchedExportEvents=0)
     run_counts = Counter(badLines=0)
+    checksums = checksums or {}
     with closing(sqlite3.connect(args.database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         db.execute('BEGIN')
-        events, event_days, message_days = read_usage_events(args.input, db, history_start, end, args.environment, event_counts)
-    missing = report_missing_days(args.runs, history_start, end, event_days, run_counts, message_days)
+        events, event_days, message_days = read_usage_events(
+            args.input, db, history_start, end, args.environment, event_counts, checksums.get('messages'))
+    missing = report_missing_days(args.runs, history_start, end, event_days, run_counts, message_days, checksums.get('runs'))
     identity = coverage(len(events), sum(isinstance(event[3], bytes) and len(event[3]) == 32 for event in events))
     if not args.verified_identity or (events and not identity['withDigest']):
         status = 'identity_unavailable'
@@ -569,12 +581,165 @@ def run_usage_report(args, start, end):
         status = 'incomplete'
     else:
         status = 'ready'
-    daily, retention = summarize_usage(events, start, end) if status == 'ready' else (None, None)
-    return {
+    return events, {
         'historyStartDate': history_start.isoformat(), 'startDate': start.isoformat(), 'settledThrough': end.isoformat(),
         'timezone': 'Asia/Shanghai', 'environment': args.environment, 'status': status,
         'missingCollectionDates': missing, 'identityCoverage': identity,
-        'events': dict(event_counts), 'badRunLines': run_counts['badLines'], 'daily': daily, 'retention': retention,
+        'events': dict(event_counts), 'badRunLines': run_counts['badLines'],
+    }
+
+
+def run_usage_report(args, start, end):
+    events, report = load_usage_report(args, start, end)
+    daily, retention = summarize_usage(events, start, end) if report['status'] == 'ready' else (None, None)
+    return {**report, 'daily': daily, 'retention': retention}
+
+
+def read_weekly_costs(path, start, counts, checksum):
+    counts['conflictingGroups'] = 0
+    if path is None:
+        return {}
+    variants = defaultdict(set)
+    for row in read_rows(path, counts, checksum):
+        try:
+            if parse_date(row.get('week_start')) != start:
+                continue
+            channel, campaign = row.get('channel'), row.get('campaign')
+            if not isinstance(channel, str) or channel not in CHANNEL_CAMPAIGNS or CHANNEL_CAMPAIGNS[channel] != campaign:
+                raise ValueError('无效渠道活动')
+            values = tuple(row.get(key) for key in COST_FIELDS.values())
+            if any(value is not None and (type(value) is not int or not 0 <= value < 2**53) for value in values):
+                raise ValueError('工时和费用须为非负整数')
+        except ValueError:
+            counts['badLines'] += 1
+            continue
+        entries = variants[channel, campaign]
+        if values in entries:
+            counts['duplicates'] += 1
+        entries.add(values)
+    costs = {}
+    for source, entries in variants.items():
+        if len(entries) == 1:
+            costs[source] = dict(zip(COST_FIELDS, next(iter(entries))))
+        else:
+            counts['conflictingGroups'] += 1
+            costs[source] = None
+    return costs
+
+
+def followup_totals(cohort, end, days, outcome):
+    mature = pending = converted = 0
+    for first, next_day in cohort:
+        if (end - first).days < days:
+            pending += 1
+            continue
+        mature += 1
+        converted += int(next_day is not None and 1 <= (next_day - first).days <= days)
+    return {
+        'status': 'ready' if mature else 'awaiting_maturity' if pending else 'no_cohort',
+        'matureUsers': mature, 'pendingUsers': pending,
+        outcome: converted, 'rate': converted / mature if mature else None,
+    }
+
+
+def weekly_cohorts(events, start, week_end):
+    users = defaultdict(list)
+    for event in ordered_usage_events(events):
+        users[event[3]].append(event)
+
+    saves = defaultdict(list)
+    channels = defaultdict(list)
+    for activity in users.values():
+        first_day, _, _, _, first_source, _ = activity[0]
+        if start <= first_day <= week_end:
+            channel, campaign = first_source[:2]
+            source = (channel, campaign) if campaign != 'unknown' else UNKNOWN_SOURCE
+            activated = any(day == first_day and name == 'plan_effective_use' for day, _, name, _, _, _ in activity)
+            returned = next((event[0] for event in activity if event[0] > first_day), None)
+            channels[source].append((first_day, activated, returned))
+
+        first_save = next((event[0] for event in activity if event[5] == 'save_plan'), None)
+        if first_save is not None and start <= first_save <= week_end:
+            reused = next((event[0] for event in activity if event[5] == 'reuse_plan' and event[0] > first_save), None)
+            saves[first_save].append((first_save, reused))
+    return saves, channels
+
+
+def channel_totals(visits, end):
+    activated = [(day, returned) for day, effective, returned in visits if effective]
+    return {
+        **first_visit_totals(len(visits), len(activated)),
+        'retention': {str(days): followup_totals(activated, end, days, 'returnedUsers') for days in (7, 28)},
+    }
+
+
+def source_coverage(unknown, total):
+    return {'unknownUsers': unknown, 'totalUsers': total, 'unknownRatio': unknown / total if total else None,
+            'knownRatio': (total - unknown) / total if total else None}
+
+
+def weekly_cost_totals(source, costs, metrics, bad_lines):
+    values = costs.get(source) or dict.fromkeys(COST_FIELDS)
+    missing = [field for field, value in values.items() if value is None]
+    status = 'complete'
+    if source == UNKNOWN_SOURCE:
+        status = 'unattributed'
+    elif source in costs and costs[source] is None:
+        status = 'conflict'
+    elif missing:
+        status = 'partial' if len(missing) < len(COST_FIELDS) else 'missing'
+    fee = values['directCostFen']
+    return {
+        **values, 'status': status, 'missingFields': missing,
+        **{name: fee / metrics[field] if fee is not None and not bad_lines and metrics and metrics[field] else None
+           for name, field in (('directCostFenPerFirstObservedUser', 'visitors'),
+                               ('directCostFenPerFirstEffectiveUser', 'firstEffectiveUsers'))},
+    }
+
+
+def run_weekly_report(args, start, end):
+    if (end - start).days < 6:
+        raise ValueError('周报结算日须覆盖起始日起的 7 个自然日')
+    week_end = start + timedelta(days=6)
+    checksums = {source: hashlib.sha256() for source in ('messages', 'runs')}
+    if args.costs is not None:
+        checksums['costs'] = hashlib.sha256()
+    events, report = load_usage_report(args, start, end, checksums)
+    cost_counts = Counter(badLines=0, duplicates=0)
+    costs = read_weekly_costs(args.costs, start, cost_counts, checksums.get('costs'))
+    groups = set(costs)
+    reuse = attribution = None
+    channel_metrics = {}
+    if report['status'] == 'ready':
+        saves, channels = weekly_cohorts(events, start, week_end)
+        reuse = {
+            **followup_totals((row for cohort in saves.values() for row in cohort), end, 28, 'reusedUsers'),
+            'byFirstSaveDate': {day.isoformat(): followup_totals(cohort, end, 28, 'reusedUsers')
+                                for day, cohort in sorted(saves.items())},
+        }
+        groups.update(channels)
+        channel_metrics = {source: channel_totals(channels[source], end) for source in groups}
+        attribution = {field: source_coverage(channel_metrics.get(UNKNOWN_SOURCE, {}).get(metric, 0),
+                                              sum(group[metric] for group in channel_metrics.values()))
+                       for field, metric in (('firstObserved', 'visitors'), ('firstEffective', 'firstEffectiveUsers'))}
+    breakdown = []
+    for source in sorted(groups):
+        metrics = channel_metrics.get(source)
+        breakdown.append({'channel': source[0], 'campaign': source[1], 'acquisition': metrics,
+                          'costs': weekly_cost_totals(source, costs, metrics, cost_counts['badLines'])})
+    cost_status = 'complete'
+    if args.costs is None:
+        cost_status = 'not_provided'
+    elif cost_counts['badLines'] or any(row['costs']['status'] in ('conflict', 'partial', 'missing')
+                                       for row in breakdown):
+        cost_status = 'incomplete'
+    elif report['status'] != 'ready':
+        cost_status = 'coverage_unknown'
+    return {
+        **report, 'weekEndDate': week_end.isoformat(), 'planReuse': reuse,
+        'attribution': attribution, 'channels': breakdown,
+        'costCoverage': {'status': cost_status, 'currency': 'CNY', **cost_counts},
+        'sampleSha256': {source: checksum.hexdigest() for source, checksum in checksums.items()},
     }
 
 
@@ -637,7 +802,7 @@ def run(args, start, end):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='导入监控事件，或从脱敏消息和 D06 分析库生成分享、使用与回访报表。')
+    parser = argparse.ArgumentParser(description='导入监控事件，或从脱敏消息和 D06 分析库生成分享、使用回访及渠道周报。')
     parser.add_argument('input', type=Path, help='监控 JSONL 导出或配合 --monitor-sqlite 使用的监控 SQLite')
     parser.add_argument('database', type=Path, help='导入时为独立输出库，报表时为只读 D06 分析库')
     parser.add_argument('start_date', help='起始日期 YYYY-MM-DD，含当日')
@@ -650,6 +815,9 @@ def main():
                          help='只读分享报表，起始日为接收 cohort 下界，结束日为最后已结算日')
     reports.add_argument('--usage-report', action='store_true',
                          help='只读使用与回访报表，起始日为输出下界，结束日为最后已结算日')
+    reports.add_argument('--weekly-report', action='store_true',
+                         help='只读计划复用和渠道投入周报，起始日起统计 7 日 cohort，结束日为最后已结算日')
+    parser.add_argument('--costs', type=Path, help='周报可选的渠道投入 JSONL')
     parser.add_argument('--history-start', help='使用与回访报表的完整可观测历史起始日 YYYY-MM-DD')
     parser.add_argument('--environment', choices=ENVIRONMENTS[:3], help='报表使用的单一运行环境')
     parser.add_argument('--verified-identity', action='store_true',
@@ -659,14 +827,18 @@ def main():
         start, end = parse_date(args.start_date), parse_date(args.end_date)
         if start > end:
             raise ValueError('起始日期须早于或等于结束日期')
-        if args.history_start is not None and not args.usage_report:
-            raise ValueError('--history-start 仅供使用与回访报表使用')
-        if (args.share_report or args.usage_report) and end == date.max:
+        if args.history_start is not None and not (args.usage_report or args.weekly_report):
+            raise ValueError('--history-start 仅供使用与回访报表及周报使用')
+        if args.costs is not None and not args.weekly_report:
+            raise ValueError('--costs 仅供周报使用')
+        if (args.share_report or args.usage_report or args.weekly_report) and end == date.max:
             raise ValueError('结束日须早于 9999-12-31')
         if args.share_report:
             report = run_share_report(args, start, end)
         elif args.usage_report:
             report = run_usage_report(args, start, end)
+        elif args.weekly_report:
+            report = run_weekly_report(args, start, end)
         else:
             if args.environment or args.verified_identity:
                 raise ValueError('--environment 和 --verified-identity 仅供只读报表使用')

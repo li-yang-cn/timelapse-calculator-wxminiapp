@@ -136,6 +136,28 @@ function python(source, file, input) {
     return result.stdout;
 }
 
+function importSyntheticUsage(source, output, history, end, env) {
+    const directory = path.dirname(output);
+    const monitor = path.join(directory, 'synthetic-usage.sqlite');
+    python(`
+import json, sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("DROP TABLE IF EXISTS realtime_log_messages")
+    db.execute("""CREATE TABLE realtime_log_messages (
+        report_date TEXT, message_id INTEGER, timestamp INTEGER, level INTEGER,
+        url TEXT, traceid TEXT, marker TEXT, message TEXT, openid TEXT)""")
+    db.executemany("""INSERT INTO realtime_log_messages
+        (report_date, message_id, message, openid) VALUES (?, ?, ?, ?)""", [
+            (row['report_date'], index, row['message'], row.get('openid'))
+            for index, row in enumerate(json.load(sys.stdin))
+        ])
+`, monitor, JSON.stringify(source));
+    const result = runPython(directory, [CLI, monitor, output, history, end, '--monitor-sqlite'], {
+        ...env, GROWTH_IDENTITY_KEY: randomBytes(32).toString('hex')
+    });
+    assert.equal(result.status, 0, result.stderr);
+}
+
 test('D16 attributes a 7-day mature receiver cohort from the read-only report CLI', (t) => {
     const { write, database } = makeWorkspace(t);
     const directory = path.dirname(database);
@@ -267,7 +289,6 @@ with sqlite3.connect(sys.argv[1]) as db:
 test('D23 counts effective users and mature natural-day return windows from synthetic data', (t) => {
     const { write, database } = makeWorkspace(t);
     const directory = path.dirname(database);
-    const monitor = path.join(directory, 'synthetic-usage.sqlite');
     const env = { ...process.env };
     delete env.GROWTH_IDENTITY_KEY;
     const history = '2026-10-30';
@@ -328,27 +349,7 @@ test('D23 counts effective users and mature natural-day return windows from synt
     });
     const runsFile = items => write('usage-runs.jsonl', jsonl(items));
 
-    function importRows(source, output) {
-        python(`
-import json, sqlite3, sys
-with sqlite3.connect(sys.argv[1]) as db:
-    db.execute("DROP TABLE IF EXISTS realtime_log_messages")
-    db.execute("""CREATE TABLE realtime_log_messages (
-        report_date TEXT, message_id INTEGER, timestamp INTEGER, level INTEGER,
-        url TEXT, traceid TEXT, marker TEXT, message TEXT, openid TEXT)""")
-    db.executemany("""INSERT INTO realtime_log_messages
-        (report_date, message_id, message, openid) VALUES (?, ?, ?, ?)""", [
-            (row['report_date'], index, row['message'], row.get('openid'))
-            for index, row in enumerate(json.load(sys.stdin))
-        ])
-`, monitor, JSON.stringify(source));
-        const result = runPython(directory, [CLI, monitor, output, history, future, '--monitor-sqlite'], {
-            ...env, GROWTH_IDENTITY_KEY: randomBytes(32).toString('hex')
-        });
-        assert.equal(result.status, 0, result.stderr);
-    }
-
-    importRows(rows, database);
+    importSyntheticUsage(rows, database, history, future, env);
     const dbBefore = fs.readFileSync(database);
     function report({ source = rows, collection = runs, db = database, verified = true,
         from = start, through = end, historyStart = history } = {}) {
@@ -434,7 +435,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     const unmatched = report();
     assertSuppressed(unmatched);
     assert.equal(unmatched.events.unmatchedExportEvents, 1);
-    importRows(rows, withUnknown);
+    importSyntheticUsage(rows, withUnknown, history, future, env);
     const partial = report({ db: withUnknown });
     assertSuppressed(partial);
     assert.equal(partial.identityCoverage.withoutDigest, 1);
@@ -448,6 +449,197 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert.equal(empty.retention['7'].status, 'no_cohort');
     assert.equal(empty.retention['7'].returnRate, null);
     assert.deepEqual(fs.readFileSync(database), dbBefore);
+});
+
+test('D24 weekly CLI reconciles first-save and channel cohorts with costs from synthetic input', (t) => {
+    const { write, database } = makeWorkspace(t);
+    const directory = path.dirname(database);
+    const env = { ...process.env };
+    delete env.GROWTH_IDENTITY_KEY;
+    const history = '2026-10-31';
+    const start = '2026-11-01';
+    const weekEnd = '2026-11-07';
+    const end = '2026-12-05';
+    const tutorial = { channel: 'tutorial', campaign: 'sunset' };
+    const club = { channel: 'photo_club', campaign: 'sunset_walk' };
+    const rows = [];
+    function add(day, user, event, payload = {}, clock = '12:00', environment = 'trial') {
+        const message = '[EVENT] ' + JSON.stringify({
+            event, payload, environment, eventVersion: 1, appVersion: '1.2.0',
+            eventId: `evt_d24_sample_${rows.length.toString(36)}`,
+            ts: Date.parse(`${day}T${clock}:00+08:00`)
+        });
+        const row = { report_date: day, openid: `d24-private-${user}`, message };
+        rows.push(row);
+        return row;
+    }
+    const entry = (day, user, currentSource, clock = '00:00') => add(day, user, 'entry_open', {
+        currentSource, firstSource: club
+    }, clock);
+    const use = (day, user, action, clock, planId = 'plan_d24_sample_1') =>
+        add(day, user, 'plan_effective_use', { action, planId }, clock);
+    const save = (day, user, clock) => use(day, user, 'save_plan', clock);
+    const reuse = (day, user, clock, planId) => use(day, user, 'reuse_plan', clock, planId);
+
+    save(history, 'old-saver');
+    add(history, 'returning-saver', 'page_view');
+    add(history, 'reuse-without-observed-save', 'page_view');
+    entry(start, 'a', tutorial);
+    entry(start, 'b', tutorial);
+    add(start, 'b', 'calculate_success', { source: 'preset' });
+    save(start, 'a', '22:00');
+    reuse(start, 'a', '23:59');
+    entry('2026-11-02', 'a', club);
+    const duplicate = reuse('2026-11-02', 'a', '00:01', 'plan_d24_sample_2');
+    save('2026-11-02', 'a');
+    use('2026-11-02', 'b', 'calculate');
+    entry('2026-11-02', 'c', club);
+    save('2026-11-02', 'c');
+    reuse('2026-11-02', 'c', '23:59');
+    save('2026-11-02', 'old-saver');
+    add('2026-11-03', 'e', 'page_view');
+    entry('2026-11-03', 'e', tutorial, '12:01');
+    reuse('2026-11-03', 'reuse-without-observed-save');
+    reuse('2026-11-03', 'old-saver');
+    save('2026-11-05', 'returning-saver');
+    entry(weekEnd, 'd', { channel: 'tutorial' });
+    save(weekEnd, 'd');
+    save('2026-11-08', 'outside-week');
+    add('2026-11-08', 'other-environment', 'page_view', {}, '00:00', 'release');
+    add('2026-11-09', 'c', 'page_view');
+    reuse('2026-11-29', 'a');
+    reuse('2026-12-01', 'c');
+    use('2026-12-02', 'returning-saver', 'use_plan');
+    reuse('2026-12-04', 'returning-saver');
+    reuse(end, 'd', '23:59');
+    rows.push(duplicate, { ...duplicate, report_date: '2026-11-03' });
+    importSyntheticUsage(rows, database, history, end, env);
+    const initialDb = fs.readFileSync(database);
+    const runs = Array.from({ length: 36 }, (_, offset) => {
+        const report_date = new Date(Date.parse(history) + offset * 86400000).toISOString().slice(0, 10);
+        return { report_date, status: 'complete', realtime_log_total: Number(rows.some(row => row.report_date === report_date)) };
+    });
+    const tutorialCost = { week_start: start, ...tutorial, material_minutes: 60, activity_minutes: 30, direct_cost_fen: 900 };
+    const clubCost = { week_start: start, ...club, material_minutes: 15, activity_minutes: 0, direct_cost_fen: null };
+    const costs = [tutorialCost, { ...tutorialCost }, clubCost, { ...clubCost, week_start: '2026-11-08', direct_cost_fen: 5 }];
+    const jsonl = items => items.map(item => JSON.stringify(item)).join('\n');
+    function runReport({ source = rows, collection = runs, costRows = costs, db = database, verified = true,
+        through = end, from = start, historyStart = history } = {}) {
+        const inputs = {
+            messages: jsonl(source.map(({ report_date, message }) => ({ report_date, message }))),
+            runs: jsonl(collection)
+        };
+        const args = [CLI, write('weekly-messages.jsonl', inputs.messages), db, from, through, '--weekly-report',
+            '--environment', 'trial', '--history-start', historyStart, '--runs', write('weekly-runs.jsonl', inputs.runs)];
+        if (costRows !== null) {
+            inputs.costs = jsonl(costRows);
+            args.push('--costs', write('weekly-costs.jsonl', inputs.costs));
+        }
+        if (verified) args.push('--verified-identity');
+        const result = runPython(directory, args, env);
+        if (result.status !== 0) return result;
+        assert.doesNotMatch(result.stdout, /d24-private|evt_d24|plan_d24|weekly-.+jsonl|subject_digest/);
+        const report = JSON.parse(result.stdout);
+        assert.deepEqual(report.sampleSha256, Object.fromEntries(Object.entries(inputs).map(([key, input]) =>
+            [key, createHash('sha256').update(input).digest('hex')])));
+        return report;
+    }
+
+    const result = runReport();
+    assert.equal(result.status, 'ready');
+    assert.equal(result.weekEndDate, weekEnd);
+    assert.equal(result.settledThrough, end);
+    assert.equal(result.events.duplicates, 2);
+    assert.equal(result.identityCoverage.ratio, 1);
+    assert.deepEqual(result.planReuse, {
+        status: 'ready', matureUsers: 4, pendingUsers: 0, reusedUsers: 2, rate: 0.5,
+        byFirstSaveDate: {
+            [start]: { status: 'ready', matureUsers: 1, pendingUsers: 0, reusedUsers: 1, rate: 1 },
+            '2026-11-02': { status: 'ready', matureUsers: 1, pendingUsers: 0, reusedUsers: 0, rate: 0 },
+            '2026-11-05': { status: 'ready', matureUsers: 1, pendingUsers: 0, reusedUsers: 0, rate: 0 },
+            [weekEnd]: { status: 'ready', matureUsers: 1, pendingUsers: 0, reusedUsers: 1, rate: 1 }
+        }
+    });
+    assert.deepEqual(result.attribution, {
+        firstObserved: { unknownUsers: 2, totalUsers: 5, unknownRatio: 0.4, knownRatio: 0.6 },
+        firstEffective: { unknownUsers: 1, totalUsers: 3, unknownRatio: 1 / 3, knownRatio: 2 / 3 }
+    });
+    assert.deepEqual(result.costCoverage, { status: 'incomplete', currency: 'CNY', badLines: 0, duplicates: 1, conflictingGroups: 0 });
+    const [clubGroup, tutorialGroup, unknown] = result.channels;
+    assert.deepEqual(tutorialGroup, {
+        ...tutorial,
+        acquisition: { visitors: 2, firstEffectiveUsers: 1, rate: 0.5, retention: {
+            '7': { status: 'ready', matureUsers: 1, pendingUsers: 0, returnedUsers: 1, rate: 1 },
+            '28': { status: 'ready', matureUsers: 1, pendingUsers: 0, returnedUsers: 1, rate: 1 }
+        } },
+        costs: { status: 'complete', materialMinutes: 60, activityMinutes: 30, directCostFen: 900, missingFields: [],
+            directCostFenPerFirstObservedUser: 450, directCostFenPerFirstEffectiveUser: 900 }
+    });
+    assert.equal(clubGroup.acquisition.retention['7'].returnedUsers, 1);
+    assert.equal(clubGroup.acquisition.retention['28'].matureUsers, 1);
+    assert.equal(clubGroup.costs.status, 'partial');
+    assert.equal(clubGroup.costs.activityMinutes, 0);
+    assert.equal(clubGroup.costs.directCostFen, null);
+    assert.deepEqual(clubGroup.costs.missingFields, ['directCostFen']);
+    assert.equal(clubGroup.costs.directCostFenPerFirstEffectiveUser, null);
+    assert.equal(unknown.channel, 'unknown');
+    assert.equal(unknown.acquisition.visitors, 2);
+    assert.equal(unknown.costs.status, 'unattributed');
+
+    const zero = runReport({ costRows: [{ ...clubCost, direct_cost_fen: 0 }] });
+    assert.equal(zero.channels[0].costs.directCostFenPerFirstEffectiveUser, 0);
+    assert.equal(zero.channels[1].costs.status, 'missing');
+    assert.equal(runReport({ costRows: null }).costCoverage.status, 'not_provided');
+    const complete = runReport({ costRows: [tutorialCost, { ...clubCost, direct_cost_fen: 0 }] });
+    assert.equal(complete.costCoverage.status, 'complete');
+    const conflict = runReport({ costRows: [...costs, { ...tutorialCost, direct_cost_fen: 50 }, { ...tutorialCost, direct_cost_fen: 50 }] });
+    assert.equal(conflict.costCoverage.conflictingGroups, 1);
+    assert.equal(conflict.costCoverage.duplicates, 2);
+    assert.equal(conflict.channels[1].costs.status, 'conflict');
+    assert.equal(conflict.channels[1].costs.directCostFen, null);
+    const malformed = runReport({ costRows: [...costs, { ...clubCost, direct_cost_fen: -1 }] });
+    assert.equal(malformed.costCoverage.badLines, 1);
+    assert.equal(malformed.channels[1].costs.directCostFenPerFirstObservedUser, null);
+    const empty = runReport({ from: '2026-11-10', through: '2026-11-16', historyStart: '2026-11-10', source: [],
+        costRows: [{ ...tutorialCost, week_start: '2026-11-10' }] });
+    assert.equal(empty.planReuse.status, 'no_cohort');
+    assert.equal(empty.attribution.firstObserved.unknownRatio, null);
+    assert.equal(empty.channels[0].acquisition.visitors, 0);
+    assert.equal(empty.channels[0].costs.directCostFenPerFirstObservedUser, null);
+
+    const pending = runReport({ through: weekEnd });
+    assert.equal(pending.planReuse.status, 'awaiting_maturity');
+    assert.equal(pending.planReuse.pendingUsers, 4);
+    assert.equal(pending.planReuse.rate, null);
+    assert.equal(pending.channels[1].acquisition.retention['7'].rate, null);
+    const partlyMature = runReport({ through: '2026-11-29' });
+    assert.equal(partlyMature.planReuse.matureUsers, 1);
+    assert.equal(partlyMature.planReuse.pendingUsers, 3);
+    assert.equal(partlyMature.planReuse.reusedUsers, 1);
+    const invalidWindow = runReport({ through: '2026-11-06' });
+    assert.equal(invalidWindow.status, 2);
+    assert.match(invalidWindow.stderr, /7 个自然日/);
+
+    const unverified = runReport({ verified: false });
+    assert.equal(unverified.status, 'identity_unavailable');
+    const gap = runReport({ collection: runs.filter(row => row.report_date !== history) });
+    assert.deepEqual(gap.missingCollectionDates, [history]);
+    const truncated = runReport({ source: rows.slice(1) });
+    assert.equal(truncated.events.missingImportedEvents, 1);
+    const noIdentity = path.join(directory, 'unknown-subject-weekly.sqlite');
+    importSyntheticUsage(rows.map((row, index) => index === 0 ? { ...row, openid: null } : row), noIdentity, history, end, env);
+    const partial = runReport({ db: noIdentity });
+    assert.equal(partial.identityCoverage.withoutDigest, 1);
+    for (const incomplete of [unverified, gap, truncated, partial]) {
+        assert.notEqual(incomplete.status, 'ready');
+        assert.equal(incomplete.planReuse, null);
+        assert.equal(incomplete.attribution, null);
+        assert.equal(incomplete.channels[1].acquisition, null);
+        assert.equal(incomplete.channels[1].costs.directCostFen, 900);
+        assert.equal(incomplete.channels[1].costs.directCostFenPerFirstEffectiveUser, null);
+    }
+    assert.deepEqual(runReport(), result);
+    assert.deepEqual(fs.readFileSync(database), initialDb);
 });
 
 test('D06 imports monitor SQLite via the CLI and reports coverage without exposing identities', (t) => {
