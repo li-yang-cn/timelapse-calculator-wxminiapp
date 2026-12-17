@@ -1419,16 +1419,19 @@ Page({
         if (action === 'accept') this.restoreSharePlan(pending.snapshot, 'share');
     },
 
-    showCampaignScene() {
+    showEntryScene() {
         const app = typeof getApp === 'function' && getApp();
-        const sceneKey = app?.pendingCampaignScene;
+        const tutorial = app?.pendingTutorialScene;
+        if (tutorial) app.pendingTutorialScene = null;
+        const fromInstructions = tutorial && tutorial.entryId === app.globalData.entry.entryId;
+        const sceneKey = fromInstructions ? tutorial.sceneKey : app?.pendingCampaignScene;
         if (!sceneKey) return;
         app.pendingCampaignScene = undefined;
         const index = this.data.presets.findIndex(preset => preset.sceneKey === sceneKey);
         if (index < 0) return;
 
         const { entryId, reason } = app.globalData.entry;
-        if (reason === 'cold_start') {
+        if (fromInstructions || reason === 'cold_start') {
             this.selectPreset(index);
             return;
         }
@@ -1451,7 +1454,7 @@ Page({
         this.loadRecentPlans();
         this.showPendingShare();
         this.track('page_view');
-        this.showCampaignScene();
+        this.showEntryScene();
         this.restoreLocalPlan();
         this.observeRiskPanel();
     },

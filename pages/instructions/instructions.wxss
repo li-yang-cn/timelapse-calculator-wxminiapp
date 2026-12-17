@@ -76,6 +76,18 @@
     font-weight: 600;
 }
 
+.tutorial {
+    margin-top: 16px;
+}
+
+.tutorial-button {
+    min-height: 44px;
+    margin: 6px 0 0;
+    background-color: #343537;
+    color: #eee;
+    font-size: 16px;
+}
+
 .param-row {
     display: flex;
     align-items: flex-start;

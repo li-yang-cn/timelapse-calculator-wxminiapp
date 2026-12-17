@@ -21,7 +21,7 @@ SHARE_EVENTS = ('share_intent', 'shared_plan_open', 'plan_effective_use')
 USAGE_EVENTS = ('entry_open', 'page_view', 'plan_effective_use')
 EFFECTIVE_ACTIONS = ('calculate', 'use_plan', 'copy_result', 'save_plan', 'reuse_plan')
 SCENE_KEYS = ('clouds', 'sunset', 'stars', 'traffic', 'crowd', 'plants')
-CHANNEL_CAMPAIGNS = {'tutorial': 'sunset', 'photo_club': 'sunset_walk'}
+CHANNEL_CAMPAIGNS = {'tutorial': ('sunset', 'clouds', 'stars'), 'photo_club': ('sunset_walk',)}
 UNKNOWN_SOURCE = ('unknown', 'unknown')
 COST_FIELDS = {'materialMinutes': 'material_minutes', 'activityMinutes': 'activity_minutes',
                'directCostFen': 'direct_cost_fen'}
@@ -400,7 +400,7 @@ def usage_dimensions(name, app_version, payload):
     channel, campaign = source.get('channel'), source.get('campaign')
     if not isinstance(channel, str) or channel not in CHANNEL_CAMPAIGNS:
         channel = 'unknown'
-    if campaign != CHANNEL_CAMPAIGNS.get(channel):
+    if campaign not in CHANNEL_CAMPAIGNS.get(channel, ()):
         campaign = None
     scene = payload.get('sceneKey')
     return (channel, campaign or 'unknown', app_version or 'unknown',
@@ -605,7 +605,7 @@ def read_weekly_costs(path, start, counts, checksum):
             if parse_date(row.get('week_start')) != start:
                 continue
             channel, campaign = row.get('channel'), row.get('campaign')
-            if not isinstance(channel, str) or channel not in CHANNEL_CAMPAIGNS or CHANNEL_CAMPAIGNS[channel] != campaign:
+            if not isinstance(channel, str) or campaign not in CHANNEL_CAMPAIGNS.get(channel, ()):
                 raise ValueError('无效渠道活动')
             values = tuple(row.get(key) for key in COST_FIELDS.values())
             if any(value is not None and (type(value) is not int or not 0 <= value < 2**53) for value in values):

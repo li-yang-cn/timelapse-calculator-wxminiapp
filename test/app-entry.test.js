@@ -38,8 +38,8 @@ function runChannelEntry(...args) {
   }
 }
 
-function campaignLaunch(source) {
-  const generated = runChannelEntry(source.channel, source.campaign, 'sunset');
+function campaignLaunch(source, sceneKey = 'sunset') {
+  const generated = runChannelEntry(source.channel, source.campaign, sceneKey);
   assert.equal(generated.status, 0, generated.stderr);
   const { path, page, query, checklist } = JSON.parse(generated.stdout);
   const entryUrl = new URL(path, 'https://example.test');
@@ -589,6 +589,8 @@ test('D17 validates registered triples and falls back for changed links', (t) =>
   assert.equal(listed.status, 0, listed.stderr);
   assert.deepEqual(JSON.parse(listed.stdout), [
     { ...TUTORIAL, sceneKey: 'sunset' },
+    { channel: 'tutorial', campaign: 'clouds', sceneKey: 'clouds' },
+    { channel: 'tutorial', campaign: 'stars', sceneKey: 'stars' },
     { ...PHOTO_CLUB, sceneKey: 'sunset' }
   ]);
   for (const args of [
@@ -657,6 +659,166 @@ test('D17 hot campaign links preserve edits until accepted and ignore stale or r
   assert.equal(page.data.history.length, 1);
   assert.equal(events.at(-1).entryId, entries().at(-1).entryId);
   assert.equal(events.filter(event => event.event === 'calculate_success').length, 1);
+});
+
+test('D25 all three generated tutorial links restore the exact editable preset on cold launch', (t) => {
+  const { app, entries, events, loadPage } = launchApp(t);
+  const toasts = [];
+  wx.showToast = options => toasts.push(options);
+
+  for (const [sceneKey, duration, finalDuration, interval, totalFrames] of [
+    ['sunset', '90.00', '15.00', '14.40', 375],
+    ['clouds', '60.00', '12.00', '12.00', 300],
+    ['stars', '180.00', '12.00', '36.00', 300]
+  ]) {
+    const source = { channel: 'tutorial', campaign: sceneKey };
+    const options = campaignLaunch(source, sceneKey);
+    app.onLaunch(options);
+    app.onShow(options);
+    const page = loadPage(INDEX, options.query);
+    page.onShow();
+    page.onShow();
+
+    const entry = entries().at(-1);
+    assert.deepEqual(entry.payload.currentSource, source);
+    assert.deepEqual(entry.payload.firstSource, TUTORIAL);
+    assert.equal(entry.payload.sceneKey, sceneKey);
+    assert.equal(page.data.selectedPreset.sceneKey, sceneKey);
+    assert.deepEqual(
+      [page.data.duration, page.data.finalDuration, page.data.frameRate, page.data.interval, page.data.totalFrames],
+      [duration, finalDuration, 25, interval, totalFrames]
+    );
+    assert.deepEqual(page.data.calculatedFields, {
+      duration: false, finalDuration: false, interval: true, totalFrames: true
+    });
+    const calculations = events.filter(event => event.entryId === entry.entryId && event.event === 'calculate_success');
+    assert.equal(calculations.length, 1);
+    assert.equal(calculations[0].payload.sceneKey, sceneKey);
+    assert.ok(!events.some(event => event.entryId === entry.entryId && event.event === 'plan_effective_use'));
+  }
+  assert.equal(entries().length, 3);
+  assert.deepEqual(toasts, []);
+});
+
+test('D25 invalid tutorial links leave the calculator available and preserve warm edits', (t) => {
+  const { app, entries, events, loadPage } = launchApp(t);
+  const invalidQueries = [
+    { channel: 'tutorial', campaign: 'clouds', sceneKey: 'stars' },
+    { channel: 'tutorial', campaign: 'stars' },
+    { channel: 'tutorial', campaign: 'retired', sceneKey: 'clouds' },
+    { channel: 'tutorial', campaign: 'stars', sceneKey: ['stars'] }
+  ];
+  for (const query of invalidQueries) {
+    app.onLaunch({ path: INDEX, query });
+    const page = loadPage(INDEX, query);
+    page.onShow();
+    assert.equal(page.data.selectedPreset, null);
+    assert.equal(page.data.lastResult, null);
+    assert.equal(entries().at(-1).payload.sceneKey, undefined);
+  }
+
+  app.onLaunch({ path: INDEX });
+  const page = loadPage(INDEX);
+  page.onShow();
+  page.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '10' } });
+  page.inputChange({ currentTarget: { id: 'finalDuration' }, detail: { value: '10' } });
+  for (const query of invalidQueries) {
+    page.onHide();
+    app.onHide();
+    app.onShow({ path: INDEX, scene: 1007, query });
+    page.onShow();
+    assert.equal(page.data.lastResult, null);
+    assert.equal(page.data.duration, '10');
+    assert.equal(page.data.finalDuration, '10');
+    assert.equal(page.data.history.length, 0);
+  }
+  page.calculate();
+  assert.equal(page.data.interval, '2.40');
+  assert.equal(page.data.totalFrames, 250);
+  assert.equal(events.filter(event => event.event === 'calculate_success').length, 1);
+});
+
+test('D25 each instructions button switches to the calculator and runs its preset once', (t) => {
+  const markup = fs.readFileSync(path.join(__dirname, `../${INSTRUCTIONS}.wxml`), 'utf8');
+  assert.match(markup, /wx:for="{{tutorials}}" wx:key="sceneKey"/);
+  assert.match(markup, /<button[^>]*bindtap="openTutorialScene" data-scene-key="{{item.sceneKey}}">计算{{item.name}}方案<\/button>/);
+  const { app, entries, events, loadPage } = launchApp(t);
+  app.onLaunch({ path: INSTRUCTIONS });
+  const instructions = loadPage(INSTRUCTIONS);
+  instructions.onShow();
+  let calculator;
+  let switches = 0;
+  const toasts = [];
+  wx.showToast = options => toasts.push(options);
+  wx.switchTab = ({ url }) => {
+    switches += 1;
+    assert.equal(url, `/${INDEX}`);
+    calculator ??= loadPage(INDEX);
+    calculator.onShow();
+  };
+
+  const tutorials = [
+    ['sunset', '日落', '14.40', 375],
+    ['clouds', '云流动', '12.00', 300],
+    ['stars', '星空', '36.00', 300]
+  ];
+  assert.deepEqual(instructions.data.tutorials.map(({ sceneKey, name }) => [sceneKey, name]),
+    tutorials.map(([sceneKey, name]) => [sceneKey, name]));
+  for (const [sceneKey, , interval, totalFrames] of tutorials) {
+    calculator?.onHide();
+    instructions.onShow();
+    instructions.openTutorialScene({ currentTarget: { dataset: { sceneKey } } });
+    assert.equal(calculator.data.selectedPreset.sceneKey, sceneKey);
+    assert.equal(calculator.data.interval, interval);
+    assert.equal(calculator.data.totalFrames, totalFrames);
+    calculator.onShow();
+  }
+  assert.equal(switches, 3);
+  assert.equal(calculator.data.history.length, 3);
+  assert.equal(events.filter(event => event.event === 'calculate_success').length, 3);
+  assert.equal(entries().length, 1);
+  assert.deepEqual(entries()[0].payload.currentSource, UNKNOWN);
+  assert.deepEqual(toasts, []);
+});
+
+test('D25 instructions tab switch can retry after failure and ignores a request from an older entry', (t) => {
+  const { app, loadPage } = launchApp(t);
+  app.onLaunch({ path: INDEX });
+  const calculator = loadPage(INDEX);
+  calculator.onShow();
+  calculator.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '17.5' } });
+  calculator.onHide();
+  const instructions = loadPage(INSTRUCTIONS);
+  const tap = sceneKey => instructions.openTutorialScene({ currentTarget: { dataset: { sceneKey } } });
+  const switches = [];
+  const toasts = [];
+  wx.switchTab = options => switches.push(options);
+  wx.showToast = options => toasts.push(options);
+
+  tap('manual');
+  assert.equal(switches.length, 0);
+  tap('clouds');
+  tap('sunset');
+  assert.equal(switches.length, 1);
+  switches[0].fail();
+  calculator.onShow();
+  assert.equal(calculator.data.duration, '17.5');
+  assert.equal(calculator.data.history.length, 0);
+  assert.match(toasts[0].title, /重试/);
+
+  tap('clouds');
+  calculator.onShow();
+  assert.equal(switches.length, 2);
+  assert.equal(calculator.data.interval, '12.00');
+  assert.equal(calculator.data.history.length, 1);
+
+  calculator.onHide();
+  tap('sunset');
+  app.onHide();
+  app.onShow({ path: INDEX, scene: 1007, query: { ...TUTORIAL, sceneKey: 'stars' } });
+  calculator.onShow();
+  assert.equal(calculator.data.selectedPreset.sceneKey, 'clouds');
+  assert.equal(calculator.data.history.length, 1);
 });
 
 test('a source write failure preserves the earliest source in memory and retries on a new entry', (t) => {

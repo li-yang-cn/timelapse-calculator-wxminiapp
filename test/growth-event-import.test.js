@@ -642,6 +642,74 @@ test('D24 weekly CLI reconciles first-save and channel cohorts with costs from s
     assert.deepEqual(fs.readFileSync(database), initialDb);
 });
 
+test('D25 daily and weekly reports retain all tutorial campaigns with duplicate and missing inputs', (t) => {
+    const { write, database } = makeWorkspace(t);
+    const directory = path.dirname(database);
+    const env = { ...process.env };
+    delete env.GROWTH_IDENTITY_KEY;
+    const week = ['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07'];
+    const start = week[0];
+    const campaigns = ['clouds', 'stars', 'sunset'];
+    const rows = [];
+    const add = (campaign, event, payload, hour) => rows.push({
+        report_date: start,
+        openid: `synthetic-d25-${campaign}`,
+        message: '[EVENT] ' + JSON.stringify({
+            event, payload, eventVersion: 1, eventId: `evt_d25_sample_${rows.length}`,
+            environment: 'trial', appVersion: '1.2.0', ts: Date.parse(`${start}T${hour}:00:00+08:00`)
+        })
+    });
+    for (const campaign of campaigns) {
+        add(campaign, 'entry_open', { currentSource: { channel: 'tutorial', campaign }, sceneKey: campaign }, '08');
+        add(campaign, 'plan_effective_use', { action: 'use_plan', planId: 'plan_d25_sample_1' }, '09');
+    }
+    rows.push(rows[0]);
+    const end = week.at(-1);
+    importSyntheticUsage(rows, database, start, end, env);
+    const jsonl = items => items.map(item => JSON.stringify(item)).join('\n');
+    const messages = write('d25-messages.jsonl', jsonl(rows.map(({ report_date, message }) => ({ report_date, message }))));
+    const coverage = week.map(report_date => ({
+        report_date, status: 'complete', realtime_log_total: report_date === start ? rows.length : 0
+    }));
+    const cloudCost = { week_start: start, channel: 'tutorial', campaign: 'clouds',
+        material_minutes: 8, activity_minutes: 0, direct_cost_fen: 0 };
+    const starCost = { ...cloudCost, campaign: 'stars', direct_cost_fen: null };
+    const costs = write('d25-costs.jsonl', jsonl([cloudCost, cloudCost, starCost]));
+    function report(mode, collection = coverage) {
+        const runs = write('d25-runs.jsonl', jsonl(collection));
+        const args = [CLI, messages, database, start, end, mode, '--environment', 'trial',
+            '--history-start', start, '--runs', runs, '--verified-identity'];
+        if (mode === '--weekly-report') args.push('--costs', costs);
+        const result = runPython(directory, args, env);
+        assert.equal(result.status, 0, result.stderr);
+        return JSON.parse(result.stdout);
+    }
+
+    const usage = report('--usage-report');
+    assert.equal(usage.status, 'ready');
+    assert.equal(usage.events.duplicates, 1);
+    assert.deepEqual(usage.daily[start].firstVisitBreakdown, campaigns.map(campaign => ({
+        channel: 'tutorial', campaign, appVersion: '1.2.0', sceneKey: campaign,
+        visitors: 1, firstEffectiveUsers: 1, rate: 1
+    })));
+    const weekly = report('--weekly-report');
+    assert.equal(weekly.status, 'ready');
+    assert.deepEqual(weekly.channels.map(({ channel, campaign, acquisition, costs }) => [
+        channel, campaign, acquisition.visitors, acquisition.firstEffectiveUsers,
+        costs.status, costs.directCostFenPerFirstEffectiveUser
+    ]), [
+        ['tutorial', 'clouds', 1, 1, 'complete', 0],
+        ['tutorial', 'stars', 1, 1, 'partial', null],
+        ['tutorial', 'sunset', 1, 1, 'missing', null]
+    ]);
+    assert.equal(weekly.attribution.firstObserved.unknownUsers, 0);
+    assert.deepEqual(weekly.costCoverage,
+        { status: 'incomplete', currency: 'CNY', badLines: 0, duplicates: 1, conflictingGroups: 0 });
+    const missing = report('--weekly-report', coverage.slice(0, -1));
+    assert.deepEqual(missing.missingCollectionDates, [end]);
+    assert.equal(missing.attribution, null);
+});
+
 test('D06 imports monitor SQLite via the CLI and reports coverage without exposing identities', (t) => {
     const env = { ...process.env };
     delete env.GROWTH_IDENTITY_KEY;

@@ -2,7 +2,11 @@ const { SCENE_KEYS } = require('./util');
 
 const FIRST_SOURCE_KEY = 'growthFirstSource';
 const CHANNEL_CAMPAIGNS = new Map([
-    ['tutorial', new Map([['sunset', 'sunset']])],
+    ['tutorial', new Map([
+        ['sunset', 'sunset'],
+        ['clouds', 'clouds'],
+        ['stars', 'stars']
+    ])],
     ['photo_club', new Map([['sunset_walk', 'sunset']])],
     ['unknown', new Map()]
 ]);
