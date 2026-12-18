@@ -710,6 +710,71 @@ test('D25 daily and weekly reports retain all tutorial campaigns with duplicate 
     assert.equal(missing.attribution, null);
 });
 
+test('D26 repeat sunset walks split first visits and costs without counting a returning participant twice', (t) => {
+    const env = { ...process.env };
+    delete env.GROWTH_IDENTITY_KEY;
+    const { database, write, run } = makeWorkspace(t, env);
+    const first = { channel: 'photo_club', campaign: 'sunset_walk_01' };
+    const second = { channel: 'photo_club', campaign: 'sunset_walk_02' };
+    const rows = [];
+    function visit(day, source, user, used) {
+        function add(event, payload, hour) {
+            rows.push({
+                report_date: day, openid: 'synthetic-d26-' + user,
+                message: '[EVENT] ' + JSON.stringify({
+                    event, payload, eventVersion: 1, eventId: `evt_d26_sample_${rows.length}`,
+                    environment: 'trial', appVersion: '1.2.0', ts: Date.parse(`${day}T${hour}:00:00+08:00`)
+                })
+            });
+        }
+        add('entry_open', { currentSource: source, sceneKey: 'sunset' }, '08');
+        if (used) add('plan_effective_use', { action: 'use_plan', planId: `plan_d26_sample_${rows.length}` }, '09');
+    }
+    visit(START, first, 'a', true);
+    visit(END, second, 'a', true);
+    visit(END, second, 'b', true);
+    visit(END, second, 'c', false);
+    rows.push(rows[0], rows[1]);
+    importSyntheticUsage(rows, database, START, END, env);
+    const jsonl = items => items.map(item => JSON.stringify(item)).join('\n');
+    const messages = write('messages.jsonl', jsonl(rows.map(({ report_date, message }) => ({ report_date, message }))));
+    const runs = Array.from({ length: 7 }, (_, offset) => {
+        const report_date = new Date(Date.parse(START) + offset * 86400000).toISOString().slice(0, 10);
+        return { report_date, status: 'complete', realtime_log_total: rows.filter(row => row.report_date === report_date).length };
+    });
+    const cost = { week_start: START, ...first, material_minutes: 10, activity_minutes: 90, direct_cost_fen: 500 };
+    const costs = write('costs.jsonl', jsonl([cost, cost, { ...cost, ...second, direct_cost_fen: null }]));
+    function report(mode, collection = runs) {
+        const result = run(messages, mode, '--environment', 'trial', '--history-start', START,
+            '--verified-identity', '--runs', write('runs.jsonl', jsonl(collection)),
+            ...(mode === '--weekly-report' ? ['--costs', costs] : []));
+        assert.equal(result.status, 0, result.stderr);
+        return JSON.parse(result.stdout);
+    }
+    const usage = report('--usage-report');
+    assert.equal(usage.status, 'ready');
+    assert.equal(usage.events.duplicates, 2);
+    assert.equal(usage.daily[END].returningEffectiveUsers, 1);
+    for (const [day, source, visitors] of [[START, first, 1], [END, second, 2]]) {
+        assert.deepEqual(usage.daily[day].firstVisitBreakdown, [{
+            ...source, sceneKey: 'sunset', appVersion: '1.2.0', visitors, firstEffectiveUsers: 1, rate: 1 / visitors
+        }]);
+    }
+    const weekly = report('--weekly-report');
+    assert.equal(weekly.status, 'ready');
+    assert.equal(weekly.costCoverage.duplicates, 1);
+    assert.deepEqual(weekly.channels.map(({ channel, campaign, acquisition, costs }) => [
+        channel, campaign, acquisition.visitors, acquisition.firstEffectiveUsers,
+        costs.status, costs.directCostFenPerFirstEffectiveUser
+    ]), [
+        ['photo_club', 'sunset_walk_01', 1, 1, 'complete', 500],
+        ['photo_club', 'sunset_walk_02', 2, 1, 'partial', null]
+    ]);
+    const missing = report('--weekly-report', runs.slice(1));
+    assert.deepEqual(missing.missingCollectionDates, [START]);
+    assert.equal(missing.attribution, null);
+});
+
 test('D06 imports monitor SQLite via the CLI and reports coverage without exposing identities', (t) => {
     const env = { ...process.env };
     delete env.GROWTH_IDENTITY_KEY;

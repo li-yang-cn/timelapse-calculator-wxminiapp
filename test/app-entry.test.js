@@ -591,7 +591,9 @@ test('D17 validates registered triples and falls back for changed links', (t) =>
     { ...TUTORIAL, sceneKey: 'sunset' },
     { channel: 'tutorial', campaign: 'clouds', sceneKey: 'clouds' },
     { channel: 'tutorial', campaign: 'stars', sceneKey: 'stars' },
-    { ...PHOTO_CLUB, sceneKey: 'sunset' }
+    { ...PHOTO_CLUB, sceneKey: 'sunset' },
+    { channel: 'photo_club', campaign: 'sunset_walk_01', sceneKey: 'sunset' },
+    { channel: 'photo_club', campaign: 'sunset_walk_02', sceneKey: 'sunset' }
   ]);
   for (const args of [
     [], ['tutorial', 'sunset'], ['tutorial', 'sunset', 'sunset', 'extra'],
@@ -659,6 +661,72 @@ test('D17 hot campaign links preserve edits until accepted and ignore stale or r
   assert.equal(page.data.history.length, 1);
   assert.equal(events.at(-1).entryId, entries().at(-1).entryId);
   assert.equal(events.filter(event => event.event === 'calculate_success').length, 1);
+});
+
+test('D26 club templates pair each invitation and weekly cost row with a registered sunset path', () => {
+  for (const campaign of ['sunset_walk_01', 'sunset_walk_02']) {
+    const generated = runChannelEntry('photo_club', campaign, 'sunset');
+    assert.equal(generated.status, 0, generated.stderr);
+    const { activityTemplate, query, checklist } = JSON.parse(generated.stdout);
+    assert.equal(query, `channel=photo_club&campaign=${campaign}&sceneKey=sunset`);
+    assert.equal(activityTemplate.campaign, campaign);
+    assert.match(activityTemplate.invitation, /日落.*集合点.*扫码.*90 分钟.*15 秒/);
+    assert.ok(checklist.some(item => item.includes('微信后台') && item.includes('扫码')));
+    assert.deepEqual(activityTemplate.costRow, {
+      week_start: 'YYYY-MM-DD', channel: 'photo_club', campaign,
+      material_minutes: null, activity_minutes: null, direct_cost_fen: null
+    });
+  }
+  for (const args of [['photo_club', 'sunset_walk_03', 'sunset'], ['photo_club', 'sunset_walk_01', 'stars'],
+    ['tutorial', 'sunset_walk_02', 'sunset']]) {
+    const failed = runChannelEntry(...args);
+    assert.equal(failed.status, 1);
+    assert.equal(failed.stdout, '');
+  }
+});
+
+test('D26 repeat club visits keep the original source and link active use to each distinct entry', (t) => {
+  const { app, entries, events, loadPage } = launchApp(t, { envVersion: 'trial' });
+  const first = { channel: 'photo_club', campaign: 'sunset_walk_01' };
+  const second = { channel: 'photo_club', campaign: 'sunset_walk_02' };
+  const cold = campaignLaunch(first);
+  const warm = campaignLaunch(second);
+  const prompts = [];
+  wx.showModal = options => prompts.push(options);
+  app.onLaunch(cold);
+  app.onShow(cold);
+  const page = loadPage(INDEX, cold.query);
+  page.onShow();
+  const uses = () => events.filter(event => event.event === 'plan_effective_use');
+  function checkAndUse(source, index) {
+    const entry = entries()[index];
+    assert.deepEqual(entry.payload.currentSource, source);
+    assert.deepEqual(entry.payload.firstSource, first);
+    assert.equal(entry.payload.sceneKey, 'sunset');
+    assert.equal(page.data.selectedPreset.sceneKey, 'sunset');
+    assert.equal(page.data.interval, '14.40');
+    assert.equal(page.data.totalFrames, 375);
+    assert.equal(uses().length, index);
+    page.toggleDetails();
+    page.usePlan();
+    assert.equal(uses()[index].entryId, entry.entryId);
+    assert.equal(uses()[index].payload.planId, page.data.lastResult.planId);
+  }
+  checkAndUse(first, 0);
+  page.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '17.5' } });
+  page.onHide();
+  app.onHide();
+  app.onShow(warm);
+  app.onShow(warm);
+  page.onShow();
+  assert.equal(page.data.duration, '17.5');
+  assert.equal(prompts.length, 1);
+  prompts[0].success({ confirm: true });
+  checkAndUse(second, 1);
+  assert.equal(entries().length, 2);
+  assert.notEqual(entries()[0].entryId, entries()[1].entryId);
+  assert.equal(uses().length, 2);
+  assert.notEqual(uses()[0].payload.planId, uses()[1].payload.planId);
 });
 
 test('D25 all three generated tutorial links restore the exact editable preset on cold launch', (t) => {

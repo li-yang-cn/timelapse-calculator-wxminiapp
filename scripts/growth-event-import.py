@@ -21,7 +21,10 @@ SHARE_EVENTS = ('share_intent', 'shared_plan_open', 'plan_effective_use')
 USAGE_EVENTS = ('entry_open', 'page_view', 'plan_effective_use')
 EFFECTIVE_ACTIONS = ('calculate', 'use_plan', 'copy_result', 'save_plan', 'reuse_plan')
 SCENE_KEYS = ('clouds', 'sunset', 'stars', 'traffic', 'crowd', 'plants')
-CHANNEL_CAMPAIGNS = {'tutorial': ('sunset', 'clouds', 'stars'), 'photo_club': ('sunset_walk',)}
+CHANNEL_CAMPAIGNS = {
+    'tutorial': ('sunset', 'clouds', 'stars'),
+    'photo_club': ('sunset_walk', 'sunset_walk_01', 'sunset_walk_02'),
+}
 UNKNOWN_SOURCE = ('unknown', 'unknown')
 COST_FIELDS = {'materialMinutes': 'material_minutes', 'activityMinutes': 'activity_minutes',
                'directCostFen': 'direct_cost_fen'}

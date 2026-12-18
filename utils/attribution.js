@@ -7,7 +7,11 @@ const CHANNEL_CAMPAIGNS = new Map([
         ['clouds', 'clouds'],
         ['stars', 'stars']
     ])],
-    ['photo_club', new Map([['sunset_walk', 'sunset']])],
+    ['photo_club', new Map([
+        ['sunset_walk', 'sunset'],
+        ['sunset_walk_01', 'sunset'],
+        ['sunset_walk_02', 'sunset']
+    ])],
     ['unknown', new Map()]
 ]);
 const UNKNOWN_SOURCE = Object.freeze({ channel: 'unknown' });
