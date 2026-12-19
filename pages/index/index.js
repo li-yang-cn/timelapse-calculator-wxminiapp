@@ -1462,6 +1462,12 @@ Page({
     onHide() {
         this.pageHidden = true;
         this.stopRiskObserver();
+        // 切到使用说明时只带出预设名称，不传计划或输入内容。
+        const app = typeof getApp === 'function' && getApp();
+        if (app?.globalData) {
+            const scene = this.data.presets.find(preset => preset.sceneKey === this.draftSceneKey);
+            app.globalData.feedbackScene = scene?.name || (this.getCurrentProvidedFields().length ? '手动输入' : '未选择');
+        }
     },
 
     onUnload() {

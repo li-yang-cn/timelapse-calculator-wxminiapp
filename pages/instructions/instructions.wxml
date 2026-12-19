@@ -72,7 +72,24 @@
         <view class="bullet">历史记录保存在本机，清空后不会影响再次计算。</view>
     </view>
 
+    <view class="section feedback">
+        <button wx:if="{{feedbackDraft === null}}" class="tutorial-button" bindtap="openFeedback">使用反馈</button>
+        <block wx:else>
+            <view class="section-title">使用反馈</view>
+            <view class="info-text">场景：{{feedbackScene}} · 版本：v{{version}}</view>
+            <view class="info-text">确认后仅复制到剪贴板，不会自动发送。请勿填写个人信息。</view>
+            <textarea aria-label="使用反馈，最多 {{feedbackLimit}} 字" placeholder="你遇到了什么问题？"
+                value="{{feedbackDraft}}" maxlength="{{feedbackLimit}}" bindinput="editFeedback" disabled="{{copying}}" />
+            <view class="info-text">{{feedbackDraft.length}} / {{feedbackLimit}}</view>
+            <view class="feedback-actions">
+                <button class="tutorial-button" bindtap="cancelFeedback" disabled="{{copying}}">取消</button>
+                <button class="tutorial-button" bindtap="copyFeedback" disabled="{{copying}}" loading="{{copying}}">确认复制</button>
+            </view>
+        </block>
+        <view wx:if="{{feedbackStatus}}" class="info-text" aria-live="polite">{{feedbackStatus}}</view>
+    </view>
+
     <view class="footer">
-        <text class="version">v1.2.0</text>
+        <text class="version">v{{version}}</text>
     </view>
 </view>

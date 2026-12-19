@@ -889,6 +889,114 @@ test('D25 instructions tab switch can retry after failure and ignores a request 
   assert.equal(calculator.data.history.length, 1);
 });
 
+test('D27 instructions only copy the previewed scene, version and feedback on confirmation', t => {
+  const markup = fs.readFileSync(path.join(__dirname, `../${INSTRUCTIONS}.wxml`), 'utf8');
+  assert.match(markup, /wx:if="{{feedbackDraft === null}}"[^>]*bindtap="openFeedback">使用反馈/);
+  assert.match(markup, /场景：{{feedbackScene}} · 版本：v{{version}}/);
+  assert.match(markup, /<textarea[^>]*aria-label="使用反馈[^>]*maxlength="{{feedbackLimit}}"[^>]*bindinput="editFeedback"/);
+  assert.match(markup, /bindtap="cancelFeedback"[^>]*>取消/);
+  assert.match(markup, /bindtap="copyFeedback"[^>]*>确认复制/);
+
+  const { app, loadPage, messages, storage } = launchApp(t);
+  app.onLaunch({ path: INDEX });
+  const calculator = loadPage(INDEX);
+  calculator.onShow();
+  calculator.applyPreset({ currentTarget: { dataset: { index: 1 } } });
+  calculator.onHide();
+  const page = loadPage(INSTRUCTIONS);
+  page.onShow();
+  const before = structuredClone(storage);
+  const logCount = messages.length;
+  const copies = [];
+  wx.setClipboardData = options => copies.push(options);
+  const text = 'D27_PRIVATE 日落间隔\n希望支持小数';
+  assert.equal(page.data.feedbackDraft, null);
+  page.openFeedback();
+  assert.equal(page.data.feedbackScene, '日落');
+  assert.equal(page.data.version, require('../utils/util').APP_VERSION);
+  page.editFeedback({ detail: { value: text } });
+  page.cancelFeedback();
+  assert.equal(page.data.feedbackDraft, null);
+  page.copyFeedback();
+  page.openFeedback();
+  assert.equal(page.data.feedbackDraft, '');
+  page.editFeedback({ detail: { value: text } });
+  assert.equal(copies.length, 0);
+  page.copyFeedback();
+  page.copyFeedback();
+  assert.equal(copies.length, 1);
+  assert.equal(copies[0].data, `延时摄影计算器 v${page.data.version}\n场景：日落\n反馈：${text}`);
+  copies[0].success();
+  assert.equal(page.data.feedbackDraft, null);
+  assert.equal(messages.length, logCount);
+  assert.deepEqual(storage, before);
+  page.onHide();
+  calculator.onShow();
+  assert.equal(calculator.data.interval, '14.40');
+  assert.doesNotMatch(JSON.stringify([messages, app.globalData, console.info.mock.calls.map(c => c.arguments)]), /D27_PRIVATE/);
+});
+
+test('D27 rejects blank and oversized input, retries at the limit and ignores late clipboard failures', t => {
+  const { app, loadPage, messages } = launchApp(t);
+  app.onLaunch({ path: INSTRUCTIONS });
+  const page = loadPage(INSTRUCTIONS);
+  page.onShow();
+  page.openFeedback();
+  assert.equal(page.data.feedbackScene, '未选择');
+  assert.equal(page.data.feedbackLimit, 200);
+  const copies = [];
+  wx.setClipboardData = options => copies.push(options);
+  const limit = '测'.repeat(200);
+  for (const value of ['', ' \n ', limit + '试']) {
+    page.editFeedback({ detail: { value } });
+    page.copyFeedback();
+    assert.match(page.data.feedbackStatus, /200/);
+  }
+  assert.equal(copies.length, 0);
+  page.editFeedback({ detail: { value: limit } });
+  page.copyFeedback();
+  assert.ok(copies[0].data.endsWith(limit));
+  copies[0].fail({ errMsg: 'D27_PRIVATE' });
+  assert.match(page.data.feedbackStatus, /重试/);
+  assert.equal(page.data.feedbackDraft, limit);
+  page.copyFeedback();
+  assert.equal(copies[1].data, copies[0].data);
+  page.onHide();
+  page.onShow();
+  page.openFeedback();
+  copies[1].fail();
+  assert.equal(page.data.feedbackDraft, '');
+  assert.equal(page.data.feedbackStatus, '');
+  assert.doesNotMatch(JSON.stringify([messages, console.info.mock.calls.map(c => c.arguments)]), /D27_PRIVATE|测/);
+});
+
+test('D27 refreshes feedback context after scene changes, history, reset and manual entry', t => {
+  const { app, loadPage } = launchApp(t);
+  app.onLaunch({ path: INDEX });
+  const calculator = loadPage(INDEX);
+  const page = loadPage(INSTRUCTIONS);
+  function checkScene(expected) {
+    calculator.onHide();
+    page.onShow();
+    page.openFeedback();
+    assert.equal(page.data.feedbackScene, expected);
+    page.onHide();
+    calculator.onShow();
+  }
+  calculator.onShow();
+  calculator.data.presets.forEach(({ name }, index) => {
+    calculator.applyPreset({ currentTarget: { dataset: { index } } });
+    checkScene(name);
+  });
+  calculator.reset();
+  checkScene('未选择');
+  calculator.inputChange({ currentTarget: { id: 'duration' }, detail: { value: '17.5' } });
+  checkScene('手动输入');
+  assert.equal(calculator.data.duration, '17.5');
+  calculator.loadHistory({ currentTarget: { dataset: { index: 0 } } });
+  checkScene('植物');
+});
+
 test('a source write failure preserves the earliest source in memory and retries on a new entry', (t) => {
   const { app, entries, storage, loadPage } = launchApp(t);
   const write = wx.setStorageSync;
